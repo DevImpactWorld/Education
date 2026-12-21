@@ -1,0 +1,166 @@
+"""Education local-only server (Python 3.10+, standard library only)."""
+from __future__ import annotations
+import hashlib, hmac, json, mimetypes, os, secrets, sqlite3, threading, time
+from http import HTTPStatus
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote, urlparse
+
+ROOT=Path(__file__).resolve().parent
+DATA=Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"Education"
+DB=DATA/"education.sqlite3"; FILES=DATA/"files"; BACKUPS=DATA/"backups"
+HOST="127.0.0.1"; PORT=int(os.environ.get("EDUCATION_PORT","8765")); MAX_BODY=1_048_576
+ROUNDS=310_000; sessions={}; lock=threading.Lock()
+
+def dbopen():
+    c=sqlite3.connect(DB,timeout=10); c.row_factory=sqlite3.Row
+    c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA busy_timeout=10000"); return c
+
+def initialize():
+    DATA.mkdir(parents=True,exist_ok=True); FILES.mkdir(exist_ok=True); BACKUPS.mkdir(exist_ok=True)
+    with dbopen() as c:
+        c.executescript("""
+        CREATE TABLE IF NOT EXISTS admin(id INTEGER PRIMARY KEY CHECK(id=1),username TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,password_salt TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+        CREATE TABLE IF NOT EXISTS subjects(id TEXT PRIMARY KEY,name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),description TEXT NOT NULL DEFAULT '',icon TEXT NOT NULL DEFAULT '▤',color TEXT NOT NULL DEFAULT '#eef1ff',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS lessons(id TEXT PRIMARY KEY,subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE RESTRICT,title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 160),summary TEXT NOT NULL DEFAULT '',body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','published','archived')),created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS lessons_subject_idx ON lessons(subject_id);
+        CREATE INDEX IF NOT EXISTS lessons_status_idx ON lessons(status);
+        """)
+
+def has_admin():
+    with dbopen() as c: return c.execute("SELECT 1 FROM admin WHERE id=1").fetchone() is not None
+
+def digest(p,s): return hashlib.pbkdf2_hmac("sha256",p.encode(),s,ROUNDS).hex()
+
+def html(title,body):
+    return ("""<!doctype html><html lang=ar dir=rtl><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta name=referrer content=no-referrer><title>Education — %s</title><style>*{box-sizing:border-box}body{margin:0;background:#f3f5fa;color:#17233c;font:15px Tahoma,Arial;min-height:100vh;display:grid;place-items:center;padding:20px}main{width:min(440px,100%%);background:white;border:1px solid #e5e9f1;border-radius:18px;padding:28px;box-shadow:0 18px 55px #17233c12}h1{font-size:22px;margin:0 0 10px}p{color:#68748b;line-height:1.8;font-size:13px}label{display:block;font-size:13px;margin:16px 0 7px}input{width:100%%;padding:12px;border:1px solid #dce2ed;border-radius:9px;font:inherit}button{margin-top:20px;width:100%%;padding:13px;border:0;border-radius:9px;background:#4569e8;color:white;font:inherit;font-weight:bold;cursor:pointer}.error{color:#b42318;min-height:20px}small{display:block;color:#77839a;line-height:1.8;margin-top:15px}</style><main><h1>Education</h1>%s</main></html>"""%(title,body)).encode()
+
+class Handler(BaseHTTPRequestHandler):
+    server_version="EducationLocal/1.0"
+    def log_message(self,fmt,*args): print("[Education] "+(fmt%args).split("?")[0])
+    def send_data(self,status,data,kind="application/json; charset=utf-8",extra=None):
+        self.send_response(status); self.send_header("Content-Type",kind); self.send_header("Content-Length",str(len(data)))
+        self.send_header("X-Content-Type-Options","nosniff"); self.send_header("Referrer-Policy","no-referrer")
+        self.send_header("Cache-Control","no-store")
+        self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+        for k,v in (extra or {}).items(): self.send_header(k,v)
+        self.end_headers(); self.wfile.write(data)
+    def reply(self,status,obj,extra=None): self.send_data(status,json.dumps(obj,ensure_ascii=False).encode(),extra=extra)
+    def body(self):
+        n=int(self.headers.get("Content-Length","0"))
+        if n<0 or n>MAX_BODY: raise ValueError("حجم الطلب أكبر من الحد المسموح")
+        x=json.loads((self.rfile.read(n) if n else b"{}").decode())
+        if not isinstance(x,dict): raise ValueError("صيغة البيانات غير صحيحة")
+        return x
+    def current(self):
+        c=SimpleCookie(self.headers.get("Cookie","")); m=c.get("education_session")
+        if not m:return None
+        with lock:
+            x=sessions.get(m.value)
+            if not x:return None
+            if x[0]<time.time(): sessions.pop(m.value,None); return None
+            sessions[m.value]=(time.time()+28800,x[1]); return m.value,x[1]
+    def authorized(self):
+        x=self.current()
+        if not x:self.reply(401,{"error":"يلزم تسجيل دخول المسؤول"});return False
+        if self.command not in ("GET","HEAD"):
+            origin=self.headers.get("Origin")
+            if origin and origin not in (f"http://{HOST}:{PORT}",f"http://localhost:{PORT}"):
+                self.reply(403,{"error":"مصدر الطلب غير مسموح"});return False
+            if not hmac.compare_digest(self.headers.get("X-CSRF-Token",""),x[1]):
+                self.reply(403,{"error":"رمز حماية الطلب غير صالح"});return False
+        return True
+    def new_session(self):
+        token,csrf=secrets.token_urlsafe(32),secrets.token_urlsafe(24)
+        with lock:sessions[token]=(time.time()+28800,csrf)
+        self.reply(200,{"ok":True},{"Set-Cookie":f"education_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800"})
+    def do_GET(self):
+        path=urlparse(self.path).path
+        if path=="/api/health": self.reply(200,{"ok":True,"storage":"sqlite","localOnly":True});return
+        if path=="/api/auth/status": self.reply(200,{"configured":has_admin(),"authenticated":self.current() is not None});return
+        if path in ("/","/index.html"):
+            if not has_admin():
+                self.send_data(200,html("إعداد المسؤول","""<p>أنشئ حساب المسؤول الأول. لا تُنشأ حسابات للطلاب.</p><form id=f><label>اسم المستخدم</label><input name=username required minlength=3 maxlength=40><label>كلمة المرور (12 حرفاً على الأقل)</label><input name=password type=password required minlength=12><label>تأكيد كلمة المرور</label><input name=confirm type=password required minlength=12><div class=error id=e></div><button>إنشاء المسؤول</button></form><small>تُحفظ البيانات على هذا الحاسوب فقط.</small><script>f.onsubmit=async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(f));if(d.password!==d.confirm){document.querySelector('#e').textContent='كلمتا المرور غير متطابقتين';return}let r=await fetch('/api/auth/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}),j=await r.json();if(r.ok)location.reload();else document.querySelector('#e').textContent=j.error}</script>""")," text/html; charset=utf-8".strip());return
+            if not self.current():
+                self.send_data(200,html("تسجيل الدخول","""<p>سجّل الدخول إلى مساحة الإدارة المحلية.</p><form id=f><label>اسم المستخدم</label><input name=username required><label>كلمة المرور</label><input name=password type=password required><div class=error id=e></div><button>دخول</button></form><small>الخادم يستمع على هذا الحاسوب فقط.</small><script>f.onsubmit=async e=>{e.preventDefault();let r=await fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(f)))}),j=await r.json();if(r.ok)location.reload();else document.querySelector('#e').textContent=j.error}</script>""")," text/html; charset=utf-8".strip());return
+            f=ROOT/"index.html"
+            if f.is_file(): self.send_data(200,f.read_bytes(),"text/html; charset=utf-8")
+            else:self.reply(404,{"error":"ملف الواجهة غير موجود"})
+            return
+        if path.startswith("/api/"):
+            if not self.authorized():return
+            if path=="/api/auth/me":self.reply(200,{"authenticated":True,"csrfToken":self.current()[1]});return
+            if path in ("/api/subjects","/api/lessons"):
+                table=path.rsplit("/",1)[1]
+                with dbopen() as c: rows=c.execute(f"SELECT * FROM {table} ORDER BY updated_at DESC").fetchall()
+                self.reply(200,{"items":[dict(r) for r in rows]});return
+            self.reply(404,{"error":"المسار غير موجود"});return
+        rel=unquote(path.lstrip("/")); f=(ROOT/rel).resolve()
+        if not str(f).startswith(str(ROOT.resolve())+os.sep) or not f.is_file():self.send_error(404);return
+        self.send_data(200,f.read_bytes(),mimetypes.guess_type(f.name)[0] or "application/octet-stream")
+    def do_POST(self):
+        path=urlparse(self.path).path
+        try:data=self.body()
+        except (ValueError,UnicodeDecodeError,json.JSONDecodeError) as e:self.reply(400,{"error":str(e)});return
+        if path=="/api/auth/logout":
+            x=self.current()
+            if x:
+                with lock:sessions.pop(x[0],None)
+            self.reply(200,{"ok":True},{"Set-Cookie":"education_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"});return
+        if path=="/api/auth/setup":
+            u,p=str(data.get("username","")).strip(),str(data.get("password",""))
+            if has_admin():self.reply(409,{"error":"تم إعداد حساب المسؤول مسبقاً"});return
+            if not 3<=len(u)<=40 or len(p)<12:self.reply(400,{"error":"اسم المستخدم 3 أحرف على الأقل وكلمة المرور 12 حرفاً على الأقل"});return
+            salt=secrets.token_bytes(32)
+            try:
+                with dbopen() as c:c.execute("INSERT INTO admin(id,username,password_hash,password_salt) VALUES(1,?,?,?)",(u,digest(p,salt),salt.hex()))
+            except sqlite3.IntegrityError:self.reply(409,{"error":"تعذر إعداد حساب المسؤول"});return
+            self.new_session();return
+        if path=="/api/auth/login":
+            u,p=str(data.get("username","")).strip(),str(data.get("password",""))
+            with dbopen() as c:a=c.execute("SELECT * FROM admin WHERE id=1 AND username=?",(u,)).fetchone()
+            if not a or not hmac.compare_digest(digest(p,bytes.fromhex(a["password_salt"])),a["password_hash"]):
+                time.sleep(.35);self.reply(401,{"error":"اسم المستخدم أو كلمة المرور غير صحيحة"});return
+            self.new_session();return
+        if not self.authorized():return
+        if path in ("/api/subjects","/api/lessons"):self.save(path.rsplit("/",1)[1],data);return
+        self.reply(404,{"error":"المسار غير موجود"})
+    def save(self,table,d):
+        import re
+        rid=str(d.get("id",""))
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",rid):self.reply(400,{"error":"معرّف السجل غير صالح"});return
+        now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+        try:
+            if table=="subjects":
+                name=str(d.get("name","")).strip()
+                if not name or len(name)>100:raise ValueError("اسم المادة مطلوب وبحد أقصى 100 حرف")
+                v=(rid,name,str(d.get("description",""))[:500],str(d.get("icon","▤"))[:4],str(d.get("color","#eef1ff"))[:20],str(d.get("createdAt",now)),now)
+                sql="INSERT INTO subjects VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,icon=excluded.icon,color=excluded.color,updated_at=excluded.updated_at"
+            else:
+                title,body,sid=str(d.get("title","")).strip(),str(d.get("body","")),str(d.get("subjectId",""));status=str(d.get("status","draft"))
+                if not title or len(title)>160 or not body or len(body)>800000 or status not in ("draft","published","archived"):raise ValueError("بيانات الدرس غير مكتملة أو غير صالحة")
+                v=(rid,sid,title,str(d.get("summary",""))[:500],body,status,str(d.get("createdAt",now)),now)
+                sql="INSERT INTO lessons VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subject_id=excluded.subject_id,title=excluded.title,summary=excluded.summary,body=excluded.body,status=excluded.status,updated_at=excluded.updated_at"
+            with dbopen() as c:c.execute(sql,v)
+            self.reply(200,{"ok":True,"id":rid})
+        except (ValueError,sqlite3.IntegrityError) as e:self.reply(400,{"error":str(e) or "تعذر حفظ السجل"})
+    def do_DELETE(self):
+        if not self.authorized():return
+        p=urlparse(self.path).path.strip("/").split("/")
+        if len(p)!=3 or p[0]!="api" or p[1] not in ("subjects","lessons"):self.reply(404,{"error":"المسار غير موجود"});return
+        try:
+            with dbopen() as c:c.execute(f"DELETE FROM {p[1]} WHERE id=?",(p[2],))
+            self.reply(200,{"ok":True})
+        except sqlite3.IntegrityError:self.reply(409,{"error":"لا يمكن حذف مادة مرتبطة بدروس"})
+
+def main():
+    initialize(); server=ThreadingHTTPServer((HOST,PORT),Handler);server.daemon_threads=True
+    print(f"Education يعمل محلياً على http://{HOST}:{PORT}");print(f"قاعدة البيانات: {DB}")
+    print("أوقف الخادم عبر Ctrl+C. لا تغلق النافذة أثناء الحفظ.")
+    try:server.serve_forever(poll_interval=.5)
+    except KeyboardInterrupt:print("\nجارٍ إيقاف Education...")
+    finally:server.server_close()
+
+if __name__=="__main__":main()
