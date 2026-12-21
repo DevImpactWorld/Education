@@ -148,7 +148,6 @@ if(b.dataset.downloadAsset){const x=await get("assets",b.dataset.downloadAsset);
 if(b.hasAttribute("data-modal-cancel")){closeModal();return;}
 }
 document.addEventListener("click",handleClick);
-$("#content").addEventListener("click",handleClick);
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal();});
 $("#content").addEventListener("click",async e=>{if(e.target.id==="exportData"){const [s,l,a]=await Promise.all([all("subjects"),all("lessons"),all("assets")]);const safeAssets=a.map(({blob,...meta})=>meta);const file=new Blob([JSON.stringify({exportedAt:dateNow(),subjects:s,lessons:l,assets:safeAssets},null,2)],{type:"application/json"});const u=URL.createObjectURL(file),link=document.createElement("a");link.href=u;link.download="education-data-export.json";link.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}if(e.target.id==="clearData"&&confirm("سيتم حذف كل المواد والدروس والملفات من هذا المتصفح. لا يمكن التراجع. هل أنت متأكد؟")){for(const store of ["subjects","lessons","assets"]){const tx=db.transaction(store,"readwrite");tx.objectStore(store).clear();}setTimeout(()=>{toast("تم مسح البيانات المحلية");render();},100);}});
 (async()=>{try{db=await openDB();await render();}catch(e){console.error(e);$("#content").innerHTML='<div class="notice">المتصفح لا يدعم التخزين المحلي المطلوب أو منع الوصول إليه. جرّب متصفحاً حديثاً.</div>';}})();
