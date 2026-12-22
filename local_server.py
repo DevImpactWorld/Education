@@ -31,6 +31,7 @@ def initialize():
         CREATE INDEX IF NOT EXISTS records_kind_idx ON records(kind,updated_at);
         CREATE TABLE IF NOT EXISTS school_levels(id TEXT PRIMARY KEY,label TEXT NOT NULL,sort_order INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS school_sections(id TEXT PRIMARY KEY,level_id TEXT NOT NULL REFERENCES school_levels(id) ON DELETE CASCADE,label TEXT NOT NULL,sort_order INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1,UNIQUE(level_id,label));
+        CREATE TABLE IF NOT EXISTS hidden_section_subjects(section_id TEXT NOT NULL REFERENCES school_sections(id) ON DELETE CASCADE,subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,created_at TEXT NOT NULL,PRIMARY KEY(section_id,subject_id));
         """)
         # Additive migrations preserve all existing local records.
         lesson_columns={row["name"] for row in c.execute("PRAGMA table_info(lessons)")}
@@ -113,7 +114,8 @@ class Handler(BaseHTTPRequestHandler):
             subjects=[{"id":r["id"],"name":r["name"],"description":r["description"],"icon":r["icon"],"updatedAt":r["updated_at"]} for r in subject_rows]
             lessons=[{"id":r["id"],"subjectId":r["subject_id"],"subjectName":r["subject_name"] or "بدون مادة","title":r["title"],"summary":r["summary"],"body":r["body"],"status":r["status"],"gradeId":r["grade_id"],"sectionId":r["section_id"],"updatedAt":r["updated_at"]} for r in lesson_rows]
             records=[{"id":r["id"],"kind":r["kind"],"title":r["title"],"details":r["details"],"data":json.loads(r["data_json"]),"createdAt":r["created_at"],"updatedAt":r["updated_at"]} for r in record_rows]
-            school_structure={"levels":[dict(x) for x in level_rows],"sections":[dict(x) for x in section_rows]}
+            hidden_subject_rows=c.execute("SELECT section_id,subject_id FROM hidden_section_subjects ORDER BY section_id,subject_id").fetchall()
+                school_structure={"levels":[dict(x) for x in level_rows],"sections":[dict(x) for x in section_rows],"hiddenSubjects":[{"sectionId":x["section_id"],"subjectId":x["subject_id"]} for x in hidden_subject_rows]}
             self.reply(200,{"subjects":subjects,"lessons":lessons,"records":records,"schoolStructure":school_structure,"readOnly":True});return
         if path in ("/","/index.html"):
             if not has_admin():
@@ -189,7 +191,8 @@ class Handler(BaseHTTPRequestHandler):
         with dbopen() as c:
             levels=c.execute("SELECT id,label,sort_order,active FROM school_levels ORDER BY sort_order").fetchall()
             sections=c.execute("SELECT id,level_id,label,sort_order,active FROM school_sections ORDER BY level_id,sort_order").fetchall()
-        return {"levels":[dict(x) for x in levels],"sections":[dict(x) for x in sections]}
+            hidden=c.execute("SELECT section_id,subject_id FROM hidden_section_subjects ORDER BY section_id,subject_id").fetchall()
+        return {"levels":[dict(x) for x in levels],"sections":[dict(x) for x in sections],"hiddenSubjects":[{"sectionId":x["section_id"],"subjectId":x["subject_id"]} for x in hidden]}
 
     def update_school_structure(self,d):
         import re
@@ -209,6 +212,14 @@ class Handler(BaseHTTPRequestHandler):
                     sid=str(d.get("id",""))
                     if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",sid): raise ValueError("معرّف القسم غير صالح")
                     c.execute("INSERT INTO school_sections(id,level_id,label,sort_order,active) VALUES(?,?,?,?,1)",(sid,level_id,label,order))
+                elif action=="set_subject_visibility":
+                    sid=str(d.get("sectionId","")); subject_id=str(d.get("subjectId",""))
+                    if not c.execute("SELECT 1 FROM school_sections WHERE id=?",(sid,)).fetchone(): raise ValueError("القسم غير موجود")
+                    if not c.execute("SELECT 1 FROM subjects WHERE id=?",(subject_id,)).fetchone(): raise ValueError("المادة غير موجودة")
+                    if bool(d.get("visible",True)):
+                        c.execute("DELETE FROM hidden_section_subjects WHERE section_id=? AND subject_id=?",(sid,subject_id))
+                    else:
+                        c.execute("INSERT OR IGNORE INTO hidden_section_subjects(section_id,subject_id,created_at) VALUES(?,?,?)",(sid,subject_id,time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())))
                 elif action=="delete_section":
                     sid=str(d.get("sectionId",""))
                     row=c.execute("SELECT * FROM school_sections WHERE id=?",(sid,)).fetchone()
