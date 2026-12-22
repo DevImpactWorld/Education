@@ -175,8 +175,13 @@ class Handler(BaseHTTPRequestHandler):
             if kind not in ("students","exams","attendance","notes","support","ideas","videos") or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",rid) or not title or len(title)>180 or len(details)>20000:
                 self.reply(400,{"error":"بيانات السجل غير صالحة"});return
             now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+            record_data=data.get("data",{})
+            if not isinstance(record_data,dict): self.reply(400,{"error":"بيانات تصنيف السجل غير صالحة"});return
+            grade_id=str(record_data.get("gradeId","")).strip(); section_id=str(record_data.get("sectionId","")).strip()
             with dbopen() as c:
-                c.execute("INSERT INTO records VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,details=excluded.details,data_json=excluded.data_json,updated_at=excluded.updated_at",(rid,kind,title,details,json.dumps(data.get("data",{}),ensure_ascii=False),str(data.get("created_at",now)),now))
+                if grade_id and not c.execute("SELECT 1 FROM school_levels WHERE id=?",(grade_id,)).fetchone(): self.reply(400,{"error":"المستوى الدراسي غير موجود"});return
+                if section_id and (not grade_id or not c.execute("SELECT 1 FROM school_sections WHERE id=? AND level_id=?",(section_id,grade_id)).fetchone()): self.reply(400,{"error":"القسم لا ينتمي إلى المستوى المحدد"});return
+                c.execute("INSERT INTO records VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,details=excluded.details,data_json=excluded.data_json,updated_at=excluded.updated_at",(rid,kind,title,details,json.dumps(record_data,ensure_ascii=False),str(data.get("created_at",now)),now))
             self.reply(200,{"ok":True,"id":rid});return
         self.reply(404,{"error":"المسار غير موجود"})
     def school_structure(self):
@@ -207,8 +212,9 @@ class Handler(BaseHTTPRequestHandler):
                     sid=str(d.get("sectionId",""))
                     row=c.execute("SELECT * FROM school_sections WHERE id=?",(sid,)).fetchone()
                     if not row: raise ValueError("القسم غير موجود")
-                    used=c.execute("SELECT 1 FROM lessons WHERE grade_id=? AND section_id=? LIMIT 1",(row["level_id"],sid)).fetchone()
-                    if used: raise ValueError("هذا القسم مرتبط بدروس. عطّله بدلاً من حذفه حتى لا تفقد تصنيف البيانات.")
+                    used_lesson=c.execute("SELECT 1 FROM lessons WHERE grade_id=? AND section_id=? LIMIT 1",(row["level_id"],sid)).fetchone()
+                    used_record=c.execute("SELECT 1 FROM records WHERE data_json LIKE ? LIMIT 1",("%"+sid+"%",)).fetchone()
+                    if used_lesson or used_record: raise ValueError("هذا القسم مرتبط ببيانات محفوظة. عطّله بدلاً من حذفه حتى لا تفقد تصنيف السجلات.")
                     c.execute("DELETE FROM school_sections WHERE id=?",(sid,))
                 else: raise ValueError("عملية إدارة الأقسام غير معروفة")
         except (ValueError,sqlite3.IntegrityError) as e:
@@ -232,7 +238,10 @@ class Handler(BaseHTTPRequestHandler):
                 grade_id=str(d.get("gradeId","")).strip() or None; section_id=str(d.get("sectionId","")).strip() or None
                 v=(rid,sid,title,str(d.get("summary",""))[:500],body,status,str(d.get("createdAt",now)),now,grade_id,section_id)
                 sql="INSERT INTO lessons(id,subject_id,title,summary,body,status,created_at,updated_at,grade_id,section_id) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subject_id=excluded.subject_id,title=excluded.title,summary=excluded.summary,body=excluded.body,status=excluded.status,updated_at=excluded.updated_at,grade_id=excluded.grade_id,section_id=excluded.section_id"
-            with dbopen() as c:c.execute(sql,v)
+            with dbopen() as c:
+                if grade_id and not c.execute("SELECT 1 FROM school_levels WHERE id=?",(grade_id,)).fetchone(): raise ValueError("المستوى الدراسي غير موجود")
+                if section_id and (not grade_id or not c.execute("SELECT 1 FROM school_sections WHERE id=? AND level_id=?",(section_id,grade_id)).fetchone()): raise ValueError("القسم لا ينتمي إلى المستوى المحدد")
+                c.execute(sql,v)
             self.reply(200,{"ok":True,"id":rid})
         except (ValueError,sqlite3.IntegrityError) as e:self.reply(400,{"error":str(e) or "تعذر حفظ السجل"})
     def do_DELETE(self):
