@@ -29,7 +29,19 @@ def initialize():
         CREATE INDEX IF NOT EXISTS lessons_status_idx ON lessons(status);
         CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('students','exams','attendance','notes','support','ideas','videos')),title TEXT NOT NULL,details TEXT NOT NULL DEFAULT '',data_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS records_kind_idx ON records(kind,updated_at);
+        CREATE TABLE IF NOT EXISTS school_levels(id TEXT PRIMARY KEY,label TEXT NOT NULL,sort_order INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS school_sections(id TEXT PRIMARY KEY,level_id TEXT NOT NULL REFERENCES school_levels(id) ON DELETE CASCADE,label TEXT NOT NULL,sort_order INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1,UNIQUE(level_id,label));
         """)
+        # Additive migrations preserve all existing local records.
+        lesson_columns={row["name"] for row in c.execute("PRAGMA table_info(lessons)")}
+        if "grade_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN grade_id TEXT")
+        if "section_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN section_id TEXT")
+        levels=[("grade-1","السنة الأولى ابتدائي",1),("grade-2","السنة الثانية ابتدائي",2),("grade-3","السنة الثالثة ابتدائي",3),("grade-4","السنة الرابعة ابتدائي",4),("grade-5","السنة الخامسة ابتدائي",5),("grade-6","السنة السادسة ابتدائي",6)]
+        sections=("أ","ب","ج","د","هـ")
+        for level_id,label,order in levels:
+            c.execute("INSERT OR IGNORE INTO school_levels(id,label,sort_order,active) VALUES(?,?,?,1)",(level_id,label,order))
+            for index,section in enumerate(sections,1):
+                c.execute("INSERT OR IGNORE INTO school_sections(id,level_id,label,sort_order,active) VALUES(?,?,?,?,1)",(level_id+"-"+str(index),level_id,section,index))
 
 def has_admin():
     with dbopen() as c: return c.execute("SELECT 1 FROM admin WHERE id=1").fetchone() is not None
@@ -95,10 +107,13 @@ class Handler(BaseHTTPRequestHandler):
                 subject_rows=c.execute("SELECT * FROM subjects ORDER BY name COLLATE NOCASE").fetchall()
                 lesson_rows=c.execute("""SELECT l.*,s.name AS subject_name FROM lessons l LEFT JOIN subjects s ON s.id=l.subject_id ORDER BY l.updated_at DESC""").fetchall()
                 record_rows=c.execute("SELECT * FROM records ORDER BY kind,updated_at DESC").fetchall()
+                level_rows=c.execute("SELECT id,label,sort_order,active FROM school_levels ORDER BY sort_order").fetchall()
+                section_rows=c.execute("SELECT id,level_id,label,sort_order,active FROM school_sections ORDER BY level_id,sort_order").fetchall()
             subjects=[{"id":r["id"],"name":r["name"],"description":r["description"],"icon":r["icon"],"updatedAt":r["updated_at"]} for r in subject_rows]
-            lessons=[{"id":r["id"],"subjectId":r["subject_id"],"subjectName":r["subject_name"] or "بدون مادة","title":r["title"],"summary":r["summary"],"body":r["body"],"status":r["status"],"updatedAt":r["updated_at"]} for r in lesson_rows]
+            lessons=[{"id":r["id"],"subjectId":r["subject_id"],"subjectName":r["subject_name"] or "بدون مادة","title":r["title"],"summary":r["summary"],"body":r["body"],"status":r["status"],"gradeId":r["grade_id"],"sectionId":r["section_id"],"updatedAt":r["updated_at"]} for r in lesson_rows]
             records=[{"id":r["id"],"kind":r["kind"],"title":r["title"],"details":r["details"],"data":json.loads(r["data_json"]),"createdAt":r["created_at"],"updatedAt":r["updated_at"]} for r in record_rows]
-            self.reply(200,{"subjects":subjects,"lessons":lessons,"records":records,"readOnly":True});return
+            school_structure={"levels":[dict(x) for x in level_rows],"sections":[dict(x) for x in section_rows]}
+            self.reply(200,{"subjects":subjects,"lessons":lessons,"records":records,"schoolStructure":school_structure,"readOnly":True});return
         if path in ("/","/index.html"):
             if not has_admin():
                 self.send_data(200,html("إعداد المسؤول","""<p>أنشئ حساب المسؤول الأول. لا تُنشأ حسابات للطلاب.</p><form id=f><label>اسم المستخدم</label><input name=username required minlength=3 maxlength=40><label>كلمة المرور (12 حرفاً على الأقل)</label><input name=password type=password required minlength=12><label>تأكيد كلمة المرور</label><input name=confirm type=password required minlength=12><div class=error id=e></div><button>إنشاء المسؤول</button></form><small>تُحفظ البيانات على هذا الحاسوب فقط.</small><script>f.onsubmit=async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(f));if(d.password!==d.confirm){document.querySelector('#e').textContent='كلمتا المرور غير متطابقتين';return}let r=await fetch('/api/auth/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}),j=await r.json();if(r.ok)location.reload();else document.querySelector('#e').textContent=j.error}</script>""")," text/html; charset=utf-8".strip());return
@@ -111,6 +126,8 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/"):
             if not self.authorized():return
             if path=="/api/auth/me":self.reply(200,{"authenticated":True,"csrfToken":self.current()[1]});return
+            if path=="/api/school-structure":
+                self.reply(200,self.school_structure());return
             if path in ("/api/subjects","/api/lessons"):
                 table=path.rsplit("/",1)[1]
                 with dbopen() as c: rows=c.execute(f"SELECT * FROM {table} ORDER BY updated_at DESC").fetchall()
@@ -150,6 +167,7 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.35);self.reply(401,{"error":"اسم المستخدم أو كلمة المرور غير صحيحة"});return
             self.new_session();return
         if not self.authorized():return
+        if path=="/api/school-structure":self.update_school_structure(data);return
         if path in ("/api/subjects","/api/lessons"):self.save(path.rsplit("/",1)[1],data);return
         if path=="/api/records":
             import re
@@ -161,6 +179,42 @@ class Handler(BaseHTTPRequestHandler):
                 c.execute("INSERT INTO records VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,details=excluded.details,data_json=excluded.data_json,updated_at=excluded.updated_at",(rid,kind,title,details,json.dumps(data.get("data",{}),ensure_ascii=False),str(data.get("created_at",now)),now))
             self.reply(200,{"ok":True,"id":rid});return
         self.reply(404,{"error":"المسار غير موجود"})
+    def school_structure(self):
+        with dbopen() as c:
+            levels=c.execute("SELECT id,label,sort_order,active FROM school_levels ORDER BY sort_order").fetchall()
+            sections=c.execute("SELECT id,level_id,label,sort_order,active FROM school_sections ORDER BY level_id,sort_order").fetchall()
+        return {"levels":[dict(x) for x in levels],"sections":[dict(x) for x in sections]}
+
+    def update_school_structure(self,d):
+        import re
+        action=str(d.get("action",""))
+        try:
+            with dbopen() as c:
+                if action=="set_section_active":
+                    sid=str(d.get("sectionId",""))
+                    if not c.execute("SELECT 1 FROM school_sections WHERE id=?",(sid,)).fetchone(): raise ValueError("القسم غير موجود")
+                    c.execute("UPDATE school_sections SET active=? WHERE id=?",(1 if d.get("active") else 0,sid))
+                elif action=="add_section":
+                    level_id=str(d.get("levelId","")); label=str(d.get("label","")).strip()
+                    if not c.execute("SELECT 1 FROM school_levels WHERE id=? AND active=1",(level_id,)).fetchone(): raise ValueError("اختر مستوى دراسياً فعالاً")
+                    if not 1<=len(label)<=30: raise ValueError("اسم القسم مطلوب وبحد أقصى 30 حرفاً")
+                    if c.execute("SELECT 1 FROM school_sections WHERE level_id=? AND label=?",(level_id,label)).fetchone(): raise ValueError("هذا القسم موجود في المستوى")
+                    order=c.execute("SELECT COALESCE(MAX(sort_order),0)+1 FROM school_sections WHERE level_id=?",(level_id,)).fetchone()[0]
+                    sid=str(d.get("id",""))
+                    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",sid): raise ValueError("معرّف القسم غير صالح")
+                    c.execute("INSERT INTO school_sections(id,level_id,label,sort_order,active) VALUES(?,?,?,?,1)",(sid,level_id,label,order))
+                elif action=="delete_section":
+                    sid=str(d.get("sectionId",""))
+                    row=c.execute("SELECT * FROM school_sections WHERE id=?",(sid,)).fetchone()
+                    if not row: raise ValueError("القسم غير موجود")
+                    used=c.execute("SELECT 1 FROM lessons WHERE grade_id=? AND section_id=? LIMIT 1",(row["level_id"],sid)).fetchone()
+                    if used: raise ValueError("هذا القسم مرتبط بدروس. عطّله بدلاً من حذفه حتى لا تفقد تصنيف البيانات.")
+                    c.execute("DELETE FROM school_sections WHERE id=?",(sid,))
+                else: raise ValueError("عملية إدارة الأقسام غير معروفة")
+        except (ValueError,sqlite3.IntegrityError) as e:
+            self.reply(400,{"error":str(e) or "تعذر تحديث الهيكل الدراسي"});return
+        self.reply(200,{"ok":True,**self.school_structure()})
+
     def save(self,table,d):
         import re
         rid=str(d.get("id",""))
@@ -175,8 +229,9 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 title,body,sid=str(d.get("title","")).strip(),str(d.get("body","")),str(d.get("subjectId",""));status=str(d.get("status","draft"))
                 if not title or len(title)>160 or not body or len(body)>800000 or status not in ("draft","published","archived"):raise ValueError("بيانات الدرس غير مكتملة أو غير صالحة")
-                v=(rid,sid,title,str(d.get("summary",""))[:500],body,status,str(d.get("createdAt",now)),now)
-                sql="INSERT INTO lessons VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subject_id=excluded.subject_id,title=excluded.title,summary=excluded.summary,body=excluded.body,status=excluded.status,updated_at=excluded.updated_at"
+                grade_id=str(d.get("gradeId","")).strip() or None; section_id=str(d.get("sectionId","")).strip() or None
+                v=(rid,sid,title,str(d.get("summary",""))[:500],body,status,str(d.get("createdAt",now)),now,grade_id,section_id)
+                sql="INSERT INTO lessons(id,subject_id,title,summary,body,status,created_at,updated_at,grade_id,section_id) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subject_id=excluded.subject_id,title=excluded.title,summary=excluded.summary,body=excluded.body,status=excluded.status,updated_at=excluded.updated_at,grade_id=excluded.grade_id,section_id=excluded.section_id"
             with dbopen() as c:c.execute(sql,v)
             self.reply(200,{"ok":True,"id":rid})
         except (ValueError,sqlite3.IntegrityError) as e:self.reply(400,{"error":str(e) or "تعذر حفظ السجل"})
