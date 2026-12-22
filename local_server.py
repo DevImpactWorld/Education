@@ -227,6 +227,7 @@ class Handler(BaseHTTPRequestHandler):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",rid):self.reply(400,{"error":"معرّف السجل غير صالح"});return
         now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
         try:
+            grade_id=None; section_id=None
             if table=="subjects":
                 name=str(d.get("name","")).strip()
                 if not name or len(name)>100:raise ValueError("اسم المادة مطلوب وبحد أقصى 100 حرف")
