@@ -29,6 +29,9 @@ def initialize():
         CREATE INDEX IF NOT EXISTS lessons_status_idx ON lessons(status);
         CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('students','exams','attendance','notes','support','ideas','videos')),title TEXT NOT NULL,details TEXT NOT NULL DEFAULT '',data_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS records_kind_idx ON records(kind,updated_at);
+        CREATE TABLE IF NOT EXISTS student_profiles(student_id TEXT PRIMARY KEY REFERENCES records(id) ON DELETE CASCADE,profile_json TEXT NOT NULL DEFAULT '{}',updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS student_events(id TEXT PRIMARY KEY,student_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,event_type TEXT NOT NULL CHECK(event_type IN ('attendance','exam','note','support','skill','behavior','communication')),title TEXT NOT NULL,event_date TEXT NOT NULL,details TEXT NOT NULL DEFAULT '',event_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS student_events_student_date_idx ON student_events(student_id,event_date DESC,created_at DESC);
         CREATE TABLE IF NOT EXISTS school_levels(id TEXT PRIMARY KEY,label TEXT NOT NULL,sort_order INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1);
         CREATE TABLE IF NOT EXISTS school_sections(id TEXT PRIMARY KEY,level_id TEXT NOT NULL REFERENCES school_levels(id) ON DELETE CASCADE,label TEXT NOT NULL,sort_order INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1,UNIQUE(level_id,label));
         CREATE TABLE IF NOT EXISTS hidden_section_subjects(section_id TEXT NOT NULL REFERENCES school_sections(id) ON DELETE CASCADE,subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,created_at TEXT NOT NULL,PRIMARY KEY(section_id,subject_id));
@@ -37,6 +40,7 @@ def initialize():
         lesson_columns={row["name"] for row in c.execute("PRAGMA table_info(lessons)")}
         if "grade_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN grade_id TEXT")
         if "section_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN section_id TEXT")
+        c.execute("INSERT OR IGNORE INTO student_profiles(student_id,profile_json,updated_at) SELECT id,data_json,updated_at FROM records WHERE kind='students'")
         levels=[("grade-1","السنة الأولى ابتدائي",1),("grade-2","السنة الثانية ابتدائي",2),("grade-3","السنة الثالثة ابتدائي",3),("grade-4","السنة الرابعة ابتدائي",4),("grade-5","السنة الخامسة ابتدائي",5),("grade-6","السنة السادسة ابتدائي",6)]
         sections=("أ","ب","ج","د","ه")
         for level_id,label,order in levels:
@@ -108,13 +112,13 @@ class Handler(BaseHTTPRequestHandler):
             with dbopen() as c:
                 subject_rows=c.execute("SELECT * FROM subjects ORDER BY name COLLATE NOCASE").fetchall()
                 lesson_rows=c.execute("""SELECT l.*,s.name AS subject_name FROM lessons l LEFT JOIN subjects s ON s.id=l.subject_id ORDER BY l.updated_at DESC""").fetchall()
-                record_rows=c.execute("SELECT * FROM records ORDER BY kind,updated_at DESC").fetchall()
+                record_rows=c.execute("SELECT * FROM records WHERE kind IN ('ideas','videos') ORDER BY kind,updated_at DESC").fetchall()
                 level_rows=c.execute("SELECT id,label,sort_order,active FROM school_levels ORDER BY sort_order").fetchall()
                 section_rows=c.execute("SELECT id,level_id,label,sort_order,active FROM school_sections ORDER BY level_id,sort_order").fetchall()
+                hidden_subject_rows=c.execute("SELECT section_id,subject_id FROM hidden_section_subjects ORDER BY section_id,subject_id").fetchall()
             subjects=[{"id":r["id"],"name":r["name"],"description":r["description"],"icon":r["icon"],"updatedAt":r["updated_at"]} for r in subject_rows]
             lessons=[{"id":r["id"],"subjectId":r["subject_id"],"subjectName":r["subject_name"] or "بدون مادة","title":r["title"],"summary":r["summary"],"body":r["body"],"status":r["status"],"gradeId":r["grade_id"],"sectionId":r["section_id"],"updatedAt":r["updated_at"]} for r in lesson_rows]
             records=[{"id":r["id"],"kind":r["kind"],"title":r["title"],"details":r["details"],"data":json.loads(r["data_json"]),"createdAt":r["created_at"],"updatedAt":r["updated_at"]} for r in record_rows]
-            hidden_subject_rows=c.execute("SELECT section_id,subject_id FROM hidden_section_subjects ORDER BY section_id,subject_id").fetchall()
             school_structure={"levels":[dict(x) for x in level_rows],"sections":[dict(x) for x in section_rows],"hiddenSubjects":[{"sectionId":x["section_id"],"subjectId":x["subject_id"]} for x in hidden_subject_rows]}
             self.reply(200,{"subjects":subjects,"lessons":lessons,"records":records,"schoolStructure":school_structure,"readOnly":True});return
         if path in ("/","/index.html"):
@@ -141,6 +145,16 @@ class Handler(BaseHTTPRequestHandler):
                     self.reply(400,{"error":"نوع السجل غير صالح"});return
                 with dbopen() as c: rows=c.execute("SELECT * FROM records WHERE kind=? ORDER BY updated_at DESC",(kind,)).fetchall()
                 self.reply(200,{"items":[{"id":r["id"],"kind":r["kind"],"title":r["title"],"details":r["details"],"data":json.loads(r["data_json"]),"created_at":r["created_at"],"updated_at":r["updated_at"]} for r in rows]});return
+            if path=="/api/students":
+                with dbopen() as c:
+                    rows=c.execute("SELECT r.id,r.title,r.details,r.created_at,r.updated_at,p.profile_json FROM records r LEFT JOIN student_profiles p ON p.student_id=r.id WHERE r.kind='students' ORDER BY r.title COLLATE NOCASE").fetchall()
+                self.reply(200,{"items":[{"id":r["id"],"name":r["title"],"details":r["details"],"createdAt":r["created_at"],"updatedAt":r["updated_at"],"profile":json.loads(r["profile_json"] or "{}")} for r in rows]});return
+            if path.startswith("/api/students/") and path.endswith("/events"):
+                student_id=path.split("/")[3]
+                with dbopen() as c:
+                    if not c.execute("SELECT 1 FROM records WHERE id=? AND kind='students'",(student_id,)).fetchone(): self.reply(404,{"error":"الطالب غير موجود"});return
+                    rows=c.execute("SELECT * FROM student_events WHERE student_id=? ORDER BY event_date DESC,created_at DESC",(student_id,)).fetchall()
+                self.reply(200,{"items":[{"id":r["id"],"type":r["event_type"],"title":r["title"],"date":r["event_date"],"details":r["details"],"data":json.loads(r["event_json"]),"createdAt":r["created_at"],"updatedAt":r["updated_at"]} for r in rows]});return
             self.reply(404,{"error":"المسار غير موجود"});return
         rel=unquote(path.lstrip("/")); f=(ROOT/rel).resolve()
         if not str(f).startswith(str(ROOT.resolve())+os.sep) or not f.is_file():self.send_error(404);return
@@ -172,6 +186,31 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized():return
         if path=="/api/school-structure":self.update_school_structure(data);return
         if path in ("/api/subjects","/api/lessons"):self.save(path.rsplit("/",1)[1],data);return
+        if path=="/api/students":
+            import re
+            sid=str(data.get("id","")); name=str(data.get("name","")).strip(); details=str(data.get("details",""))[:20000]; profile=data.get("profile",{})
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",sid) or not name or len(name)>180 or not isinstance(profile,dict):
+                self.reply(400,{"error":"بيانات ملف الطالب غير صالحة"});return
+            now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()); grade_id=str(profile.get("gradeId","")).strip(); section_id=str(profile.get("sectionId","")).strip()
+            try:
+                with dbopen() as c:
+                    if grade_id and not c.execute("SELECT 1 FROM school_levels WHERE id=?",(grade_id,)).fetchone(): raise ValueError("المستوى الدراسي غير موجود")
+                    if section_id and (not grade_id or not c.execute("SELECT 1 FROM school_sections WHERE id=? AND level_id=?",(section_id,grade_id)).fetchone()): raise ValueError("القسم لا ينتمي إلى المستوى المحدد")
+                    c.execute("INSERT INTO records(id,kind,title,details,data_json,created_at,updated_at) VALUES(?,'students',?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind='students',title=excluded.title,details=excluded.details,data_json=excluded.data_json,updated_at=excluded.updated_at",(sid,name,details,json.dumps(profile,ensure_ascii=False),str(data.get("createdAt",now)),now))
+                    c.execute("INSERT INTO student_profiles(student_id,profile_json,updated_at) VALUES(?,?,?) ON CONFLICT(student_id) DO UPDATE SET profile_json=excluded.profile_json,updated_at=excluded.updated_at",(sid,json.dumps(profile,ensure_ascii=False),now))
+            except (ValueError,sqlite3.IntegrityError) as e:
+                self.reply(400,{"error":str(e) or "تعذر حفظ ملف الطالب"});return
+            self.reply(200,{"ok":True,"id":sid});return
+        if path.startswith("/api/students/") and path.endswith("/events"):
+            import re
+            parts=path.strip("/").split("/"); student_id=parts[2]; event_id=str(data.get("id","")); event_type=str(data.get("type","")); title=str(data.get("title","")).strip(); event_date=str(data.get("date","")).strip(); details=str(data.get("details",""))[:20000]; event_data=data.get("data",{})
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",event_id) or event_type not in ("attendance","exam","note","support","skill","behavior","communication") or not title or len(title)>180 or not event_date or not isinstance(event_data,dict):
+                self.reply(400,{"error":"بيانات المتابعة غير صالحة"});return
+            now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+            with dbopen() as c:
+                if not c.execute("SELECT 1 FROM records WHERE id=? AND kind='students'",(student_id,)).fetchone(): self.reply(404,{"error":"الطالب غير موجود"});return
+                c.execute("INSERT INTO student_events(id,student_id,event_type,title,event_date,details,event_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",(event_id,student_id,event_type,title,event_date,details,json.dumps(event_data,ensure_ascii=False),now,now))
+            self.reply(200,{"ok":True,"id":event_id});return
         if path=="/api/records":
             import re
             kind=str(data.get("kind","")); rid=str(data.get("id","")); title=str(data.get("title","")).strip(); details=str(data.get("details",""))
@@ -261,6 +300,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if not self.authorized():return
         p=urlparse(self.path).path.strip("/").split("/")
+        if len(p)==5 and p[0]=="api" and p[1]=="students" and p[3]=="events":
+            with dbopen() as c:c.execute("DELETE FROM student_events WHERE id=? AND student_id=?",(p[4],p[2]))
+            self.reply(200,{"ok":True});return
         if len(p)==3 and p[0]=="api" and p[1]=="records":
             with dbopen() as c:c.execute("DELETE FROM records WHERE id=?",(p[2],))
             self.reply(200,{"ok":True});return
