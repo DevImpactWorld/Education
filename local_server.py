@@ -192,6 +192,23 @@ class Handler(BaseHTTPRequestHandler):
         self.send_data(200,f.read_bytes(),mimetypes.guess_type(f.name)[0] or "application/octet-stream")
     def do_POST(self):
         path=urlparse(self.path).path
+        # Cover uploads are sent as raw JPEG bytes, not JSON/base64.
+        # This avoids JSON body-size limits and unnecessary 33% base64 expansion.
+        if path=="/api/covers":
+            if not self.authorized():return
+            try:n=int(self.headers.get("Content-Length","0"))
+            except ValueError:self.reply(400,{"error":"حجم صورة الغلاف غير صالح"});return
+            if n<1 or n>2*1024*1024:self.reply(413,{"error":"حجم صورة الغلاف يجب ألا يتجاوز 2MB"});return
+            if self.headers.get("Content-Type","").split(";",1)[0].strip().lower()!="image/jpeg":
+                self.reply(415,{"error":"صيغة الغلاف يجب أن تكون JPEG"});return
+            payload=self.rfile.read(n)
+            if len(payload)!=n:self.reply(400,{"error":"لم تصل بيانات الصورة كاملة"});return
+            if not payload.startswith(bytes.fromhex("ffd8ff")):
+                self.reply(400,{"error":"الملف المرسل ليس صورة JPEG صالحة"});return
+            name=secrets.token_hex(16)+".jpg"
+            try:(FILES/name).write_bytes(payload)
+            except OSError:self.reply(500,{"error":"تعذر حفظ صورة الغلاف محلياً"});return
+            self.reply(200,{"ok":True,"url":"/covers/"+name});return
         try:data=self.body()
         except (ValueError,UnicodeDecodeError,json.JSONDecodeError) as e:self.reply(400,{"error":str(e)});return
         if path=="/api/auth/logout":
@@ -215,17 +232,6 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.35);self.reply(401,{"error":"اسم المستخدم أو كلمة المرور غير صحيحة"});return
             self.new_session();return
         if not self.authorized():return
-        if path=="/api/covers":
-            raw=str(data.get("dataUrl","")); match=re.fullmatch(r"data:image/jpeg;base64,([A-Za-z0-9+/=]+)",raw)
-            if not match: self.reply(400,{"error":"صيغة صورة الغلاف غير مدعومة"});return
-            try: payload=base64.b64decode(match.group(1),validate=True)
-            except ValueError: self.reply(400,{"error":"بيانات الصورة غير صالحة"});return
-            if not payload or len(payload)>700_000: self.reply(413,{"error":"حجم صورة الغلاف كبير. اختر صورة أصغر."});return
-            if not payload.startswith(bytes.fromhex("ffd8ff")): self.reply(400,{"error":"محتوى الملف ليس صورة JPEG صالحة"});return
-            name=secrets.token_hex(16)+".jpg"
-            try: (FILES/name).write_bytes(payload)
-            except OSError: self.reply(500,{"error":"تعذر حفظ صورة الغلاف محلياً"});return
-            self.reply(200,{"ok":True,"url":"/covers/"+name});return
         if path=="/api/school-structure":self.update_school_structure(data);return
         if path in ("/api/subjects","/api/lessons"):self.save(path.rsplit("/",1)[1],data);return
         if path=="/api/students":
