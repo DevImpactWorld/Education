@@ -41,6 +41,20 @@ def initialize():
         if "grade_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN grade_id TEXT")
         if "section_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN section_id TEXT")
         c.execute("INSERT OR IGNORE INTO student_profiles(student_id,profile_json,updated_at) SELECT id,data_json,updated_at FROM records WHERE kind='students'")
+        legacy_rows=c.execute("SELECT * FROM records WHERE kind IN ('attendance','notes','exams')").fetchall()
+        for legacy in legacy_rows:
+            legacy_data=json.loads(legacy["data_json"] or "{}")
+            student_id=str(legacy_data.get("studentId","")).strip()
+            student_name=str(legacy_data.get("student","")).strip()
+            student=c.execute("SELECT id FROM records WHERE kind='students' AND id=?",(student_id,)).fetchone() if student_id else None
+            if not student and student_name: student=c.execute("SELECT id FROM records WHERE kind='students' AND lower(title)=lower(?)",(student_name,)).fetchone()
+            if not student: continue
+            event_type={"attendance":"attendance","notes":"note","exams":"exam"}.get(legacy["kind"])
+            if event_type=="exam" and (legacy_data.get("score") in (None,"") or legacy_data.get("max_score") in (None,"")): continue
+            event_data=dict(legacy_data)
+            if "max_score" in event_data: event_data["maxScore"]=event_data.get("max_score")
+            event_date=str(event_data.get("date") or legacy["created_at"] or legacy["updated_at"])[:10]
+            c.execute("INSERT OR IGNORE INTO student_events(id,student_id,event_type,title,event_date,details,event_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",("legacy-"+legacy["id"],student["id"],event_type,legacy["title"],event_date,legacy["details"],json.dumps(event_data,ensure_ascii=False),legacy["created_at"],legacy["updated_at"]))
         levels=[("grade-1","السنة الأولى ابتدائي",1),("grade-2","السنة الثانية ابتدائي",2),("grade-3","السنة الثالثة ابتدائي",3),("grade-4","السنة الرابعة ابتدائي",4),("grade-5","السنة الخامسة ابتدائي",5),("grade-6","السنة السادسة ابتدائي",6)]
         sections=("أ","ب","ج","د","ه")
         for level_id,label,order in levels:
@@ -228,13 +242,27 @@ class Handler(BaseHTTPRequestHandler):
             now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
             record_data=data.get("data",{})
             if not isinstance(record_data,dict): self.reply(400,{"error":"بيانات تصنيف السجل غير صالحة"});return
-            grade_id=str(record_data.get("gradeId","")).strip(); section_id=str(record_data.get("sectionId","")).strip()
+            grade_id=str(record_data.get("gradeId","")).strip(); section_id=str(record_data.get("sectionId","")).strip(); student_id=str(record_data.get("studentId","")).strip()
             with dbopen() as c:
+                if student_id and not c.execute("SELECT 1 FROM records WHERE id=? AND kind='students'",(student_id,)).fetchone(): self.reply(400,{"error":"الطالب المرتبط غير موجود"});return
                 if grade_id and not c.execute("SELECT 1 FROM school_levels WHERE id=?",(grade_id,)).fetchone(): self.reply(400,{"error":"المستوى الدراسي غير موجود"});return
                 if section_id and (not grade_id or not c.execute("SELECT 1 FROM school_sections WHERE id=? AND level_id=?",(section_id,grade_id)).fetchone()): self.reply(400,{"error":"القسم لا ينتمي إلى المستوى المحدد"});return
                 c.execute("INSERT INTO records VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,details=excluded.details,data_json=excluded.data_json,updated_at=excluded.updated_at",(rid,kind,title,details,json.dumps(record_data,ensure_ascii=False),str(data.get("created_at",now)),now))
                 if kind=="students":
                     c.execute("INSERT INTO student_profiles(student_id,profile_json,updated_at) VALUES(?,?,?) ON CONFLICT(student_id) DO UPDATE SET profile_json=excluded.profile_json,updated_at=excluded.updated_at",(rid,json.dumps(record_data,ensure_ascii=False),now))
+                if kind in ("attendance","notes","exams"):
+                    linked_student=student_id
+                    if not linked_student:
+                        legacy_name=str(record_data.get("student","")).strip()
+                        match=c.execute("SELECT id FROM records WHERE kind='students' AND lower(title)=lower(?)",(legacy_name,)).fetchone() if legacy_name else None
+                        linked_student=match["id"] if match else ""
+                    c.execute("DELETE FROM student_events WHERE id=?",("legacy-"+rid,))
+                    event_type={"attendance":"attendance","notes":"note","exams":"exam"}.get(kind)
+                    if linked_student and event_type and (kind!="exams" or (record_data.get("score") not in (None,"") and record_data.get("max_score") not in (None,""))):
+                        event_data=dict(record_data)
+                        if "max_score" in event_data: event_data["maxScore"]=event_data.get("max_score")
+                        event_date=str(event_data.get("date") or data.get("created_at",now))[:10]
+                        c.execute("INSERT INTO student_events(id,student_id,event_type,title,event_date,details,event_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)",("legacy-"+rid,linked_student,event_type,title,event_date,details,json.dumps(event_data,ensure_ascii=False),str(data.get("created_at",now)),now))
             self.reply(200,{"ok":True,"id":rid});return
         self.reply(404,{"error":"المسار غير موجود"})
     def school_structure(self):
