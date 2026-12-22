@@ -243,6 +243,8 @@ class Handler(BaseHTTPRequestHandler):
             record_data=data.get("data",{})
             if not isinstance(record_data,dict): self.reply(400,{"error":"بيانات تصنيف السجل غير صالحة"});return
             grade_id=str(record_data.get("gradeId","")).strip(); section_id=str(record_data.get("sectionId","")).strip(); student_id=str(record_data.get("studentId","")).strip()
+            if kind=="attendance" and (not student_id or record_data.get("status") not in ("حاضر","غائب","متأخر","غياب مبرر")): self.reply(400,{"error":"اختر الطالب وحالة الحضور"});return
+            if kind=="exams" and student_id and (record_data.get("score") in (None,"") or record_data.get("max_score") in (None,"")): self.reply(400,{"error":"أدخل علامة الطالب والدرجة القصوى لربط النتيجة بملفه"});return
             with dbopen() as c:
                 if student_id and not c.execute("SELECT 1 FROM records WHERE id=? AND kind='students'",(student_id,)).fetchone(): self.reply(400,{"error":"الطالب المرتبط غير موجود"});return
                 if grade_id and not c.execute("SELECT 1 FROM school_levels WHERE id=?",(grade_id,)).fetchone(): self.reply(400,{"error":"المستوى الدراسي غير موجود"});return
