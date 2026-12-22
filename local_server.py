@@ -1,6 +1,6 @@
 """Education local-only server (Python 3.10+, standard library only)."""
 from __future__ import annotations
-import hashlib, hmac, json, mimetypes, os, secrets, sqlite3, threading, time
+import base64, hashlib, hmac, json, mimetypes, os, re, secrets, sqlite3, threading, time
 from http import HTTPStatus
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,8 +23,8 @@ def initialize():
     with dbopen() as c:
         c.executescript("""
         CREATE TABLE IF NOT EXISTS admin(id INTEGER PRIMARY KEY CHECK(id=1),username TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,password_salt TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
-        CREATE TABLE IF NOT EXISTS subjects(id TEXT PRIMARY KEY,name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),description TEXT NOT NULL DEFAULT '',icon TEXT NOT NULL DEFAULT '▤',color TEXT NOT NULL DEFAULT '#eef1ff',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS lessons(id TEXT PRIMARY KEY,subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE RESTRICT,title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 160),summary TEXT NOT NULL DEFAULT '',body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','published','archived')),created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS subjects(id TEXT PRIMARY KEY,name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 100),description TEXT NOT NULL DEFAULT '',icon TEXT NOT NULL DEFAULT '▤',color TEXT NOT NULL DEFAULT '#eef1ff',created_at TEXT NOT NULL,updated_at TEXT NOT NULL,cover_url TEXT NOT NULL DEFAULT '');
+        CREATE TABLE IF NOT EXISTS lessons(id TEXT PRIMARY KEY,subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE RESTRICT,title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 160),summary TEXT NOT NULL DEFAULT '',body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','published','archived')),created_at TEXT NOT NULL,updated_at TEXT NOT NULL,cover_url TEXT NOT NULL DEFAULT '');
         CREATE INDEX IF NOT EXISTS lessons_subject_idx ON lessons(subject_id);
         CREATE INDEX IF NOT EXISTS lessons_status_idx ON lessons(status);
         CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('students','exams','attendance','notes','support','ideas','videos')),title TEXT NOT NULL,details TEXT NOT NULL DEFAULT '',data_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
@@ -38,6 +38,9 @@ def initialize():
         """)
         # Additive migrations preserve all existing local records.
         lesson_columns={row["name"] for row in c.execute("PRAGMA table_info(lessons)")}
+        subject_columns={row["name"] for row in c.execute("PRAGMA table_info(subjects)")}
+        if "cover_url" not in subject_columns: c.execute("ALTER TABLE subjects ADD COLUMN cover_url TEXT NOT NULL DEFAULT ''")
+        if "cover_url" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN cover_url TEXT NOT NULL DEFAULT ''")
         if "grade_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN grade_id TEXT")
         if "section_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN section_id TEXT")
         c.execute("INSERT OR IGNORE INTO student_profiles(student_id,profile_json,updated_at) SELECT id,data_json,updated_at FROM records WHERE kind='students'")
@@ -118,6 +121,12 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path=urlparse(self.path).path
         if path=="/api/health": self.reply(200,{"ok":True,"storage":"sqlite","localOnly":True});return
+        if path.startswith("/covers/"):
+            name=path.rsplit("/",1)[-1]
+            if not re.fullmatch(r"[0-9a-f]{32}\\.jpg",name): self.reply(404,{"error":"الصورة غير موجودة"});return
+            f=FILES/name
+            if not f.is_file(): self.reply(404,{"error":"الصورة غير موجودة"});return
+            self.send_data(200,f.read_bytes(),"image/jpeg");return
         if path=="/api/auth/status": self.reply(200,{"configured":has_admin(),"authenticated":self.current() is not None});return
         if path in ("/public","/public.html"):
             f=ROOT/"public.html"
@@ -134,8 +143,8 @@ class Handler(BaseHTTPRequestHandler):
                 level_rows=c.execute("SELECT id,label,sort_order,active FROM school_levels ORDER BY sort_order").fetchall()
                 section_rows=c.execute("SELECT id,level_id,label,sort_order,active FROM school_sections ORDER BY level_id,sort_order").fetchall()
                 hidden_subject_rows=c.execute("SELECT section_id,subject_id FROM hidden_section_subjects ORDER BY section_id,subject_id").fetchall()
-            subjects=[{"id":r["id"],"name":r["name"],"description":r["description"],"icon":r["icon"],"updatedAt":r["updated_at"]} for r in subject_rows]
-            lessons=[{"id":r["id"],"subjectId":r["subject_id"],"subjectName":r["subject_name"] or "بدون مادة","title":r["title"],"summary":r["summary"],"body":r["body"],"status":r["status"],"gradeId":r["grade_id"],"sectionId":r["section_id"],"updatedAt":r["updated_at"]} for r in lesson_rows]
+            subjects=[{"id":r["id"],"name":r["name"],"description":r["description"],"icon":r["icon"],"coverUrl":r["cover_url"],"updatedAt":r["updated_at"]} for r in subject_rows]
+            lessons=[{"id":r["id"],"subjectId":r["subject_id"],"subjectName":r["subject_name"] or "بدون مادة","title":r["title"],"summary":r["summary"],"body":r["body"],"status":r["status"],"gradeId":r["grade_id"],"sectionId":r["section_id"],"coverUrl":r["cover_url"],"updatedAt":r["updated_at"]} for r in lesson_rows]
             records=[{"id":r["id"],"kind":r["kind"],"title":r["title"],"details":r["details"],"data":json.loads(r["data_json"]),"createdAt":r["created_at"],"updatedAt":r["updated_at"]} for r in record_rows]
             events_by_student={}
             for event in event_rows:
@@ -206,6 +215,17 @@ class Handler(BaseHTTPRequestHandler):
                 time.sleep(.35);self.reply(401,{"error":"اسم المستخدم أو كلمة المرور غير صحيحة"});return
             self.new_session();return
         if not self.authorized():return
+        if path=="/api/covers":
+            raw=str(data.get("dataUrl","")); match=re.fullmatch(r"data:image/(?:jpeg|png|webp|gif);base64,([A-Za-z0-9+/=]+)",raw)
+            if not match: self.reply(400,{"error":"صيغة صورة الغلاف غير مدعومة"});return
+            try: payload=base64.b64decode(match.group(1),validate=True)
+            except ValueError: self.reply(400,{"error":"بيانات الصورة غير صالحة"});return
+            if not payload or len(payload)>700_000: self.reply(413,{"error":"حجم صورة الغلاف كبير. اختر صورة أصغر."});return
+            if not (payload.startswith(bytes.fromhex("ffd8ff")) or payload.startswith(b"\\x89PNG\\r\\n\\x1a\\n") or (payload.startswith(b"RIFF") and payload[8:12]==b"WEBP") or payload[:6] in (b"GIF87a",b"GIF89a")): self.reply(400,{"error":"محتوى الملف ليس صورة صالحة"});return
+            name=secrets.token_hex(16)+".jpg"
+            try: (FILES/name).write_bytes(payload)
+            except OSError: self.reply(500,{"error":"تعذر حفظ صورة الغلاف محلياً"});return
+            self.reply(200,{"ok":True,"url":"/covers/"+name});return
         if path=="/api/school-structure":self.update_school_structure(data);return
         if path in ("/api/subjects","/api/lessons"):self.save(path.rsplit("/",1)[1],data);return
         if path=="/api/students":
@@ -332,14 +352,14 @@ class Handler(BaseHTTPRequestHandler):
             if table=="subjects":
                 name=str(d.get("name","")).strip()
                 if not name or len(name)>100:raise ValueError("اسم المادة مطلوب وبحد أقصى 100 حرف")
-                v=(rid,name,str(d.get("description",""))[:500],str(d.get("icon","▤"))[:4],str(d.get("color","#eef1ff"))[:20],str(d.get("createdAt",now)),now)
-                sql="INSERT INTO subjects VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,icon=excluded.icon,color=excluded.color,updated_at=excluded.updated_at"
+                v=(rid,name,str(d.get("description",""))[:500],str(d.get("icon","▤"))[:4],str(d.get("color","#eef1ff"))[:20],str(d.get("createdAt",now)),now,str(d.get("coverUrl",""))[:200])
+                sql="INSERT INTO subjects(id,name,description,icon,color,created_at,updated_at,cover_url) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,description=excluded.description,icon=excluded.icon,color=excluded.color,updated_at=excluded.updated_at,cover_url=excluded.cover_url"
             else:
                 title,body,sid=str(d.get("title","")).strip(),str(d.get("body","")),str(d.get("subjectId",""));status=str(d.get("status","draft"))
                 if not title or len(title)>160 or not body or len(body)>800000 or status not in ("draft","published","archived"):raise ValueError("بيانات الدرس غير مكتملة أو غير صالحة")
                 grade_id=str(d.get("gradeId","")).strip() or None; section_id=str(d.get("sectionId","")).strip() or None
-                v=(rid,sid,title,str(d.get("summary",""))[:500],body,status,str(d.get("createdAt",now)),now,grade_id,section_id)
-                sql="INSERT INTO lessons(id,subject_id,title,summary,body,status,created_at,updated_at,grade_id,section_id) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subject_id=excluded.subject_id,title=excluded.title,summary=excluded.summary,body=excluded.body,status=excluded.status,updated_at=excluded.updated_at,grade_id=excluded.grade_id,section_id=excluded.section_id"
+                v=(rid,sid,title,str(d.get("summary",""))[:500],body,status,str(d.get("createdAt",now)),now,grade_id,section_id,str(d.get("coverUrl",""))[:200])
+                sql="INSERT INTO lessons(id,subject_id,title,summary,body,status,created_at,updated_at,grade_id,section_id,cover_url) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET subject_id=excluded.subject_id,title=excluded.title,summary=excluded.summary,body=excluded.body,status=excluded.status,updated_at=excluded.updated_at,grade_id=excluded.grade_id,section_id=excluded.section_id,cover_url=excluded.cover_url"
             with dbopen() as c:
                 if grade_id and not c.execute("SELECT 1 FROM school_levels WHERE id=?",(grade_id,)).fetchone(): raise ValueError("المستوى الدراسي غير موجود")
                 if section_id and (not grade_id or not c.execute("SELECT 1 FROM school_sections WHERE id=? AND level_id=?",(section_id,grade_id)).fetchone()): raise ValueError("القسم لا ينتمي إلى المستوى المحدد")
