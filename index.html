@@ -39,7 +39,13 @@
     <button class="active" data-page="dashboard"><span class="nav-icon">▦</span>نظرة عامة</button>
     <button data-page="subjects"><span class="nav-icon">▤</span>المواد التعليمية</button>
     <button data-page="lessons"><span class="nav-icon">▧</span>الدروس والمحتوى</button>
-    <button data-page="library"><span class="nav-icon">▣</span>مكتبة الموارد</button>
+    <button data-page="library"><span class="nav-icon">▣</span>مكتبة الموارد</button><button data-page="students"><span class="nav-icon">♙</span>سجل الطلاب</button>
+    <button data-page="exams"><span class="nav-icon">✎</span>الامتحانات والتقييم</button>
+    <button data-page="attendance"><span class="nav-icon">✓</span>الحضور والمناداة</button>
+    <button data-page="notes"><span class="nav-icon">▤</span>الملاحظات والمتابعة</button>
+    <button data-page="support"><span class="nav-icon">◷</span>دروس الدعم</button>
+    <button data-page="ideas"><span class="nav-icon">✧</span>الأفكار</button>
+    <button data-page="videos"><span class="nav-icon">▶</span>الفيديوهات التعليمية</button>
   </nav></div>
   <div><p class="nav-label">الإعدادات</p><nav class="nav">
     <button data-page="settings"><span class="nav-icon">⚙</span>إعدادات مساحة العمل</button>
@@ -157,6 +163,22 @@ document.addEventListener("click",handleClick);
 document.addEventListener("keydown",e=>{if(e.key==="Escape")closeModal();});
 $("#content").addEventListener("click",async e=>{if(e.target.id==="exportData"){const [s,l,a]=await Promise.all([all("subjects"),all("lessons"),all("assets")]);const safeAssets=a.map(({blob,...meta})=>meta);const file=new Blob([JSON.stringify({exportedAt:dateNow(),subjects:s,lessons:l,assets:safeAssets},null,2)],{type:"application/json"});const u=URL.createObjectURL(file),link=document.createElement("a");link.href=u;link.download="education-data-export.json";link.click();setTimeout(()=>URL.revokeObjectURL(u),1000);}if(e.target.id==="clearData"&&confirm("سيتم حذف كل المواد والدروس والملفات المحلية نهائياً. لا يمكن التراجع. هل أنت متأكد؟")){const [subjects,lessons]=await Promise.all([all("subjects"),all("lessons")]);for(const item of lessons)await del("lessons",item.id);for(const item of subjects)await del("subjects",item.id);await new Promise((resolve,reject)=>{const tx=db.transaction("assets","readwrite");tx.objectStore("assets").clear();tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);});toast("تم مسح البيانات المحلية");render();}});
 (async()=>{try{db=await openDB();const auth=await api("/api/auth/me");csrfToken=auth.csrfToken;await migrateLegacyContent();await render();}catch(e){console.error(e);$("#content").innerHTML='<div class="notice">تعذر الاتصال بالخادم المحلي أو تحميل قاعدة البيانات: '+esc(e.message)+'. تحقق من تشغيل START-WINDOWS.bat ثم أعد تحميل الصفحة.</div>';}})();
+
+const EDUCATION_MODULES={
+students:{label:"سجل الطلاب",fields:[["القسم أو المجموعة","group"],["وسيلة تواصل اختيارية","contact"]]},
+exams:{label:"الامتحانات والتقييم",fields:[["المادة","subject"],["التاريخ","date"],["المدة بالدقائق","duration"],["الدرجة القصوى","max_score"]]},
+attendance:{label:"الحضور والمناداة",fields:[["اسم الطالب","student"],["التاريخ","date"],["الحصة","session"],["الحالة: حاضر/غائب/متأخر/مبرر","status"]]},
+notes:{label:"الملاحظات والمتابعة",fields:[["اسم الطالب (اختياري)","student"],["التاريخ","date"],["التصنيف","category"]]},
+support:{label:"دروس الدعم",fields:[["المادة","subject"],["التاريخ","date"],["الوقت","time"],["المجموعة أو المكان","group"]]},
+ideas:{label:"الأفكار",fields:[["التصنيف","category"],["الأولوية","priority"],["الحالة","status"]]},
+videos:{label:"الفيديوهات التعليمية",fields:[["المادة","subject"],["رابط الفيديو","url"],["المدة","duration"],["المستوى","level"]]}
+};
+async function getModuleRecords(k){const r=await api("/api/records?kind="+k);return r.items.map(x=>({...x,data:x.data||{},updatedAt:x.updated_at}));}
+function drawModule(k,items){const m=EDUCATION_MODULES[k];pageTitle(m.label);$("#content").innerHTML='<div class="welcome"><div><h1>'+m.label+'</h1><p>سجلات إدارية محفوظة في SQLite على هذا الحاسوب.</p></div><button class="btn primary" data-add-module="'+k+'">＋ إضافة سجل</button></div><div class="panel"><div class="panel-head"><h2>السجلات ('+items.length+')</h2></div>'+(items.length?'<div class="table-wrap"><table><thead><tr><th>العنوان</th><th>التفاصيل</th><th>آخر تحديث</th><th>إجراءات</th></tr></thead><tbody>'+items.map(x=>'<tr><td><strong>'+esc(x.title)+'</strong></td><td>'+esc(x.details).slice(0,120)+'</td><td>'+fmtDate(x.updatedAt)+'</td><td><button class="btn small" data-edit-module="'+x.id+'" data-kind="'+k+'">تحرير</button> <button class="btn small danger" data-remove-module="'+x.id+'" data-kind="'+k+'">حذف</button></td></tr>').join("")+'</tbody></table></div>':'<div class="empty"><strong>لا توجد سجلات بعد</strong><p>أضف أول سجل لهذا القسم.</p></div>')+'</div>';}
+function editModuleRecord(k,x={}){const m=EDUCATION_MODULES[k],d=x.data||{};openModal(x.id?"تعديل سجل":"إضافة سجل",'<form id="moduleForm" class="form-grid"><div class="form-field full"><label>العنوان *</label><input name="title" required maxlength="180" value="'+esc(x.title||"")+'"></div>'+m.fields.map(([label,key])=>'<div class="form-field"><label>'+label+'</label><input name="'+key+'" value="'+esc(d[key]||"")+'"></div>').join("")+'<div class="form-field full"><label>التفاصيل والملاحظات</label><textarea name="details" maxlength="20000">'+esc(x.details||"")+'</textarea></div></form>','<button class="btn" data-modal-cancel>إلغاء</button><button class="btn primary" id="moduleSave">حفظ</button>');$("#moduleSave").onclick=async()=>{const f=$("#moduleForm");if(!f.reportValidity())return;const v=Object.fromEntries(new FormData(f)),data={};for(const [,key] of m.fields)data[key]=v[key]||"";await api("/api/records",{method:"POST",body:JSON.stringify({id:x.id||uid(),kind:k,title:v.title,details:v.details||"",data,created_at:x.created_at||dateNow()})});closeModal();toast("تم حفظ السجل");render();};}
+const renderBeforeModules=render;
+render=async function(){if(EDUCATION_MODULES[page]){try{drawModule(page,await getModuleRecords(page));}catch(e){$("#content").innerHTML='<div class="notice">'+esc(e.message)+'</div>';}return;}return renderBeforeModules();};
+document.addEventListener("click",async e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.addModule){editModuleRecord(b.dataset.addModule);return;}if(b.dataset.editModule){const k=b.dataset.kind,x=(await getModuleRecords(k)).find(v=>v.id===b.dataset.editModule);if(x)editModuleRecord(k,x);return;}if(b.dataset.removeModule){if(confirm("حذف السجل نهائياً؟")){await api("/api/records/"+b.dataset.removeModule,{method:"DELETE"});toast("تم حذف السجل");render();}return;}});
 </script>
 </body>
 </html>
