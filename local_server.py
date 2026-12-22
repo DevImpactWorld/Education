@@ -47,7 +47,9 @@ def initialize():
             student_id=str(legacy_data.get("studentId","")).strip()
             student_name=str(legacy_data.get("student","")).strip()
             student=c.execute("SELECT id FROM records WHERE kind='students' AND id=?",(student_id,)).fetchone() if student_id else None
-            if not student and student_name: student=c.execute("SELECT id FROM records WHERE kind='students' AND lower(title)=lower(?)",(student_name,)).fetchone()
+            if not student and student_name:
+                matches=c.execute("SELECT id FROM records WHERE kind='students' AND lower(title)=lower(?)",(student_name,)).fetchall()
+                if len(matches)==1: student=matches[0]
             if not student: continue
             event_type={"attendance":"attendance","notes":"note","exams":"exam"}.get(legacy["kind"])
             if event_type=="exam" and (legacy_data.get("score") in (None,"") or legacy_data.get("max_score") in (None,"")): continue
@@ -256,8 +258,8 @@ class Handler(BaseHTTPRequestHandler):
                     linked_student=student_id
                     if not linked_student:
                         legacy_name=str(record_data.get("student","")).strip()
-                        match=c.execute("SELECT id FROM records WHERE kind='students' AND lower(title)=lower(?)",(legacy_name,)).fetchone() if legacy_name else None
-                        linked_student=match["id"] if match else ""
+                        matches=c.execute("SELECT id FROM records WHERE kind='students' AND lower(title)=lower(?)",(legacy_name,)).fetchall() if legacy_name else []
+                        linked_student=matches[0]["id"] if len(matches)==1 else ""
                     c.execute("DELETE FROM student_events WHERE id=?",("legacy-"+rid,))
                     event_type={"attendance":"attendance","notes":"note","exams":"exam"}.get(kind)
                     if linked_student and event_type and (kind!="exams" or (record_data.get("score") not in (None,"") and record_data.get("max_score") not in (None,""))):
