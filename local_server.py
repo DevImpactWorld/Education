@@ -92,14 +92,13 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path=="/api/public/catalog":
             with dbopen() as c:
-                rows=c.execute("""SELECT l.id,l.subject_id,l.title,l.summary,l.body,l.updated_at,s.name AS subject_name,s.icon AS subject_icon FROM lessons l JOIN subjects s ON s.id=l.subject_id WHERE l.status='published' ORDER BY s.name,l.updated_at DESC""").fetchall()
-            subjects=[]; seen=set(); lessons=[]
-            for row in rows:
-                item=dict(row)
-                if item["subject_id"] not in seen:
-                    seen.add(item["subject_id"]); subjects.append({"id":item["subject_id"],"name":item["subject_name"],"icon":item["subject_icon"]})
-                lessons.append({"id":item["id"],"subjectId":item["subject_id"],"subjectName":item["subject_name"],"title":item["title"],"summary":item["summary"],"body":item["body"],"updatedAt":item["updated_at"]})
-            self.reply(200,{"subjects":subjects,"lessons":lessons,"readOnly":True});return
+                subject_rows=c.execute("SELECT * FROM subjects ORDER BY name COLLATE NOCASE").fetchall()
+                lesson_rows=c.execute("""SELECT l.*,s.name AS subject_name FROM lessons l LEFT JOIN subjects s ON s.id=l.subject_id ORDER BY l.updated_at DESC""").fetchall()
+                record_rows=c.execute("SELECT * FROM records ORDER BY kind,updated_at DESC").fetchall()
+            subjects=[{"id":r["id"],"name":r["name"],"description":r["description"],"icon":r["icon"],"updatedAt":r["updated_at"]} for r in subject_rows]
+            lessons=[{"id":r["id"],"subjectId":r["subject_id"],"subjectName":r["subject_name"] or "بدون مادة","title":r["title"],"summary":r["summary"],"body":r["body"],"status":r["status"],"updatedAt":r["updated_at"]} for r in lesson_rows]
+            records=[{"id":r["id"],"kind":r["kind"],"title":r["title"],"details":r["details"],"data":json.loads(r["data_json"]),"createdAt":r["created_at"],"updatedAt":r["updated_at"]} for r in record_rows]
+            self.reply(200,{"subjects":subjects,"lessons":lessons,"records":records,"readOnly":True});return
         if path in ("/","/index.html"):
             if not has_admin():
                 self.send_data(200,html("إعداد المسؤول","""<p>أنشئ حساب المسؤول الأول. لا تُنشأ حسابات للطلاب.</p><form id=f><label>اسم المستخدم</label><input name=username required minlength=3 maxlength=40><label>كلمة المرور (12 حرفاً على الأقل)</label><input name=password type=password required minlength=12><label>تأكيد كلمة المرور</label><input name=confirm type=password required minlength=12><div class=error id=e></div><button>إنشاء المسؤول</button></form><small>تُحفظ البيانات على هذا الحاسوب فقط.</small><script>f.onsubmit=async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(f));if(d.password!==d.confirm){document.querySelector('#e').textContent='كلمتا المرور غير متطابقتين';return}let r=await fetch('/api/auth/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}),j=await r.json();if(r.ok)location.reload();else document.querySelector('#e').textContent=j.error}</script>""")," text/html; charset=utf-8".strip());return
