@@ -123,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
         if path=="/api/health": self.reply(200,{"ok":True,"storage":"sqlite","localOnly":True});return
         if path.startswith("/covers/"):
             name=path.rsplit("/",1)[-1]
-            if not re.fullmatch(r"[0-9a-f]{32}\\.jpg",name): self.reply(404,{"error":"الصورة غير موجودة"});return
+            if not re.fullmatch(r"[0-9a-f]{32}\.jpg",name): self.reply(404,{"error":"الصورة غير موجودة"});return
             f=FILES/name
             if not f.is_file(): self.reply(404,{"error":"الصورة غير موجودة"});return
             self.send_data(200,f.read_bytes(),"image/jpeg");return
@@ -216,12 +216,12 @@ class Handler(BaseHTTPRequestHandler):
             self.new_session();return
         if not self.authorized():return
         if path=="/api/covers":
-            raw=str(data.get("dataUrl","")); match=re.fullmatch(r"data:image/(?:jpeg|png|webp|gif);base64,([A-Za-z0-9+/=]+)",raw)
+            raw=str(data.get("dataUrl","")); match=re.fullmatch(r"data:image/jpeg;base64,([A-Za-z0-9+/=]+)",raw)
             if not match: self.reply(400,{"error":"صيغة صورة الغلاف غير مدعومة"});return
             try: payload=base64.b64decode(match.group(1),validate=True)
             except ValueError: self.reply(400,{"error":"بيانات الصورة غير صالحة"});return
             if not payload or len(payload)>700_000: self.reply(413,{"error":"حجم صورة الغلاف كبير. اختر صورة أصغر."});return
-            if not (payload.startswith(bytes.fromhex("ffd8ff")) or payload.startswith(b"\\x89PNG\\r\\n\\x1a\\n") or (payload.startswith(b"RIFF") and payload[8:12]==b"WEBP") or payload[:6] in (b"GIF87a",b"GIF89a")): self.reply(400,{"error":"محتوى الملف ليس صورة صالحة"});return
+            if not payload.startswith(bytes.fromhex("ffd8ff")): self.reply(400,{"error":"محتوى الملف ليس صورة JPEG صالحة"});return
             name=secrets.token_hex(16)+".jpg"
             try: (FILES/name).write_bytes(payload)
             except OSError: self.reply(500,{"error":"تعذر حفظ صورة الغلاف محلياً"});return
