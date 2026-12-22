@@ -206,6 +206,15 @@ class Handler(BaseHTTPRequestHandler):
             parts=path.strip("/").split("/"); student_id=parts[2]; event_id=str(data.get("id","")); event_type=str(data.get("type","")); title=str(data.get("title","")).strip(); event_date=str(data.get("date","")).strip(); details=str(data.get("details",""))[:20000]; event_data=data.get("data",{})
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",event_id) or event_type not in ("attendance","exam","note","support","skill","behavior","communication") or not title or len(title)>180 or not event_date or not isinstance(event_data,dict):
                 self.reply(400,{"error":"بيانات المتابعة غير صالحة"});return
+            if event_type=="attendance" and event_data.get("status") not in ("حاضر","غائب","متأخر","غياب مبرر"): self.reply(400,{"error":"حدد حالة حضور صحيحة"});return
+            if event_type=="exam":
+                try: score=float(event_data.get("score")); maximum=float(event_data.get("maxScore"))
+                except (TypeError,ValueError): self.reply(400,{"error":"أدخل علامة الامتحان والدرجة القصوى"});return
+                if maximum<=0 or score<0 or score>maximum: self.reply(400,{"error":"العلامة يجب أن تكون بين صفر والدرجة القصوى"});return
+            if event_type=="skill":
+                try: rating=int(event_data.get("rating"))
+                except (TypeError,ValueError): self.reply(400,{"error":"اختر تقييماً للمهارة من 1 إلى 5"});return
+                if rating<1 or rating>5: self.reply(400,{"error":"تقييم المهارة يجب أن يكون من 1 إلى 5"});return
             now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
             with dbopen() as c:
                 if not c.execute("SELECT 1 FROM records WHERE id=? AND kind='students'",(student_id,)).fetchone(): self.reply(404,{"error":"الطالب غير موجود"});return
@@ -224,6 +233,8 @@ class Handler(BaseHTTPRequestHandler):
                 if grade_id and not c.execute("SELECT 1 FROM school_levels WHERE id=?",(grade_id,)).fetchone(): self.reply(400,{"error":"المستوى الدراسي غير موجود"});return
                 if section_id and (not grade_id or not c.execute("SELECT 1 FROM school_sections WHERE id=? AND level_id=?",(section_id,grade_id)).fetchone()): self.reply(400,{"error":"القسم لا ينتمي إلى المستوى المحدد"});return
                 c.execute("INSERT INTO records VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,details=excluded.details,data_json=excluded.data_json,updated_at=excluded.updated_at",(rid,kind,title,details,json.dumps(record_data,ensure_ascii=False),str(data.get("created_at",now)),now))
+                if kind=="students":
+                    c.execute("INSERT INTO student_profiles(student_id,profile_json,updated_at) VALUES(?,?,?) ON CONFLICT(student_id) DO UPDATE SET profile_json=excluded.profile_json,updated_at=excluded.updated_at",(rid,json.dumps(record_data,ensure_ascii=False),now))
             self.reply(200,{"ok":True,"id":rid});return
         self.reply(404,{"error":"المسار غير موجود"})
     def school_structure(self):
