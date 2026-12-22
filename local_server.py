@@ -115,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
             lessons=[{"id":r["id"],"subjectId":r["subject_id"],"subjectName":r["subject_name"] or "بدون مادة","title":r["title"],"summary":r["summary"],"body":r["body"],"status":r["status"],"gradeId":r["grade_id"],"sectionId":r["section_id"],"updatedAt":r["updated_at"]} for r in lesson_rows]
             records=[{"id":r["id"],"kind":r["kind"],"title":r["title"],"details":r["details"],"data":json.loads(r["data_json"]),"createdAt":r["created_at"],"updatedAt":r["updated_at"]} for r in record_rows]
             hidden_subject_rows=c.execute("SELECT section_id,subject_id FROM hidden_section_subjects ORDER BY section_id,subject_id").fetchall()
-                school_structure={"levels":[dict(x) for x in level_rows],"sections":[dict(x) for x in section_rows],"hiddenSubjects":[{"sectionId":x["section_id"],"subjectId":x["subject_id"]} for x in hidden_subject_rows]}
+            school_structure={"levels":[dict(x) for x in level_rows],"sections":[dict(x) for x in section_rows],"hiddenSubjects":[{"sectionId":x["section_id"],"subjectId":x["subject_id"]} for x in hidden_subject_rows]}
             self.reply(200,{"subjects":subjects,"lessons":lessons,"records":records,"schoolStructure":school_structure,"readOnly":True});return
         if path in ("/","/index.html"):
             if not has_admin():
