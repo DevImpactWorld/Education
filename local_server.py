@@ -27,6 +27,8 @@ def initialize():
         CREATE TABLE IF NOT EXISTS lessons(id TEXT PRIMARY KEY,subject_id TEXT NOT NULL REFERENCES subjects(id) ON DELETE RESTRICT,title TEXT NOT NULL CHECK(length(title) BETWEEN 1 AND 160),summary TEXT NOT NULL DEFAULT '',body TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'draft' CHECK(status IN ('draft','published','archived')),created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS lessons_subject_idx ON lessons(subject_id);
         CREATE INDEX IF NOT EXISTS lessons_status_idx ON lessons(status);
+        CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('students','exams','attendance','notes','support','ideas','videos')),title TEXT NOT NULL,details TEXT NOT NULL DEFAULT '',data_json TEXT NOT NULL DEFAULT '{}',created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS records_kind_idx ON records(kind,updated_at);
         """)
 
 def has_admin():
@@ -76,6 +78,9 @@ class Handler(BaseHTTPRequestHandler):
         token,csrf=secrets.token_urlsafe(32),secrets.token_urlsafe(24)
         with lock:sessions[token]=(time.time()+28800,csrf)
         self.reply(200,{"ok":True},{"Set-Cookie":f"education_session={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800"})
+    def get_query(self,key):
+        from urllib.parse import parse_qs
+        return parse_qs(urlparse(self.path).query).get(key,[""])[0]
     def do_GET(self):
         path=urlparse(self.path).path
         if path=="/api/health": self.reply(200,{"ok":True,"storage":"sqlite","localOnly":True});return
@@ -96,6 +101,12 @@ class Handler(BaseHTTPRequestHandler):
                 table=path.rsplit("/",1)[1]
                 with dbopen() as c: rows=c.execute(f"SELECT * FROM {table} ORDER BY updated_at DESC").fetchall()
                 self.reply(200,{"items":[dict(r) for r in rows]});return
+            if path=="/api/records":
+                kind=self.get_query("kind")
+                if kind not in ("students","exams","attendance","notes","support","ideas","videos"):
+                    self.reply(400,{"error":"نوع السجل غير صالح"});return
+                with dbopen() as c: rows=c.execute("SELECT * FROM records WHERE kind=? ORDER BY updated_at DESC",(kind,)).fetchall()
+                self.reply(200,{"items":[{"id":r["id"],"kind":r["kind"],"title":r["title"],"details":r["details"],"data":json.loads(r["data_json"]),"created_at":r["created_at"],"updated_at":r["updated_at"]} for r in rows]});return
             self.reply(404,{"error":"المسار غير موجود"});return
         rel=unquote(path.lstrip("/")); f=(ROOT/rel).resolve()
         if not str(f).startswith(str(ROOT.resolve())+os.sep) or not f.is_file():self.send_error(404);return
@@ -126,6 +137,15 @@ class Handler(BaseHTTPRequestHandler):
             self.new_session();return
         if not self.authorized():return
         if path in ("/api/subjects","/api/lessons"):self.save(path.rsplit("/",1)[1],data);return
+        if path=="/api/records":
+            import re
+            kind=str(data.get("kind","")); rid=str(data.get("id","")); title=str(data.get("title","")).strip(); details=str(data.get("details",""))
+            if kind not in ("students","exams","attendance","notes","support","ideas","videos") or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}",rid) or not title or len(title)>180 or len(details)>20000:
+                self.reply(400,{"error":"بيانات السجل غير صالحة"});return
+            now=time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime())
+            with dbopen() as c:
+                c.execute("INSERT INTO records VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,details=excluded.details,data_json=excluded.data_json,updated_at=excluded.updated_at",(rid,kind,title,details,json.dumps(data.get("data",{}),ensure_ascii=False),str(data.get("created_at",now)),now))
+            self.reply(200,{"ok":True,"id":rid});return
         self.reply(404,{"error":"المسار غير موجود"})
     def save(self,table,d):
         import re
@@ -149,6 +169,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if not self.authorized():return
         p=urlparse(self.path).path.strip("/").split("/")
+        if len(p)==3 and p[0]=="api" and p[1]=="records":
+            with dbopen() as c:c.execute("DELETE FROM records WHERE id=?",(p[2],))
+            self.reply(200,{"ok":True});return
         if len(p)!=3 or p[0]!="api" or p[1] not in ("subjects","lessons"):self.reply(404,{"error":"المسار غير موجود"});return
         try:
             with dbopen() as c:c.execute(f"DELETE FROM {p[1]} WHERE id=?",(p[2],))
