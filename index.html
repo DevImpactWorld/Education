@@ -175,7 +175,7 @@ $("#content").addEventListener("click",async e=>{if(e.target.id==="exportData"){
 (async()=>{try{db=await openDB();const auth=await api("/api/auth/me");csrfToken=auth.csrfToken;await loadSchoolStructure();await migrateLegacyContent();await render();}catch(e){console.error(e);$("#content").innerHTML='<div class="notice">تعذر الاتصال بالخادم المحلي أو تحميل قاعدة البيانات: '+esc(e.message)+'. تحقق من تشغيل START-WINDOWS.bat ثم أعد تحميل الصفحة.</div>';}})();
 
 const EDUCATION_MODULES={
-students:{label:"سجل الطلاب",fields:[["القسم أو المجموعة","group"],["وسيلة تواصل اختيارية","contact"]]},
+students:{label:"سجل الطلاب",fields:[["وسيلة تواصل اختيارية","contact"]]},
 exams:{label:"الامتحانات والتقييم",fields:[["المادة","subject"],["التاريخ","date"],["المدة بالدقائق","duration"],["الدرجة القصوى","max_score"]]},
 attendance:{label:"الحضور والمناداة",fields:[["اسم الطالب","student"],["التاريخ","date"],["الحصة","session"],["الحالة: حاضر/غائب/متأخر/مبرر","status"]]},
 notes:{label:"الملاحظات والمتابعة",fields:[["اسم الطالب (اختياري)","student"],["التاريخ","date"],["التصنيف","category"]]},
