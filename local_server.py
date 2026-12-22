@@ -37,11 +37,12 @@ def initialize():
         if "grade_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN grade_id TEXT")
         if "section_id" not in lesson_columns: c.execute("ALTER TABLE lessons ADD COLUMN section_id TEXT")
         levels=[("grade-1","السنة الأولى ابتدائي",1),("grade-2","السنة الثانية ابتدائي",2),("grade-3","السنة الثالثة ابتدائي",3),("grade-4","السنة الرابعة ابتدائي",4),("grade-5","السنة الخامسة ابتدائي",5),("grade-6","السنة السادسة ابتدائي",6)]
-        sections=("أ","ب","ج","د","هـ")
+        sections=("أ","ب","ج","د","ه")
         for level_id,label,order in levels:
             c.execute("INSERT OR IGNORE INTO school_levels(id,label,sort_order,active) VALUES(?,?,?,1)",(level_id,label,order))
             for index,section in enumerate(sections,1):
                 c.execute("INSERT OR IGNORE INTO school_sections(id,level_id,label,sort_order,active) VALUES(?,?,?,?,1)",(level_id+"-"+str(index),level_id,section,index))
+            c.execute("UPDATE school_sections SET label='ه' WHERE id=? AND label='هـ'",(level_id+"-5",))
 
 def has_admin():
     with dbopen() as c: return c.execute("SELECT 1 FROM admin WHERE id=1").fetchone() is not None
