@@ -128,15 +128,21 @@ class Handler(BaseHTTPRequestHandler):
             with dbopen() as c:
                 subject_rows=c.execute("SELECT * FROM subjects ORDER BY name COLLATE NOCASE").fetchall()
                 lesson_rows=c.execute("""SELECT l.*,s.name AS subject_name FROM lessons l LEFT JOIN subjects s ON s.id=l.subject_id ORDER BY l.updated_at DESC""").fetchall()
-                record_rows=c.execute("SELECT * FROM records WHERE kind IN ('ideas','videos') ORDER BY kind,updated_at DESC").fetchall()
+                record_rows=c.execute("SELECT * FROM records ORDER BY kind,updated_at DESC").fetchall()
+                student_rows=c.execute("""SELECT r.id,r.title,r.details,r.created_at,r.updated_at,p.profile_json FROM records r LEFT JOIN student_profiles p ON p.student_id=r.id WHERE r.kind='students' ORDER BY r.title COLLATE NOCASE""").fetchall()
+                event_rows=c.execute("""SELECT e.*,r.title AS student_name FROM student_events e JOIN records r ON r.id=e.student_id WHERE r.kind='students' ORDER BY e.event_date DESC,e.created_at DESC""").fetchall()
                 level_rows=c.execute("SELECT id,label,sort_order,active FROM school_levels ORDER BY sort_order").fetchall()
                 section_rows=c.execute("SELECT id,level_id,label,sort_order,active FROM school_sections ORDER BY level_id,sort_order").fetchall()
                 hidden_subject_rows=c.execute("SELECT section_id,subject_id FROM hidden_section_subjects ORDER BY section_id,subject_id").fetchall()
             subjects=[{"id":r["id"],"name":r["name"],"description":r["description"],"icon":r["icon"],"updatedAt":r["updated_at"]} for r in subject_rows]
             lessons=[{"id":r["id"],"subjectId":r["subject_id"],"subjectName":r["subject_name"] or "بدون مادة","title":r["title"],"summary":r["summary"],"body":r["body"],"status":r["status"],"gradeId":r["grade_id"],"sectionId":r["section_id"],"updatedAt":r["updated_at"]} for r in lesson_rows]
             records=[{"id":r["id"],"kind":r["kind"],"title":r["title"],"details":r["details"],"data":json.loads(r["data_json"]),"createdAt":r["created_at"],"updatedAt":r["updated_at"]} for r in record_rows]
+            events_by_student={}
+            for event in event_rows:
+                events_by_student.setdefault(event["student_id"],[]).append({"id":event["id"],"type":event["event_type"],"title":event["title"],"date":event["event_date"],"details":event["details"],"data":json.loads(event["event_json"]),"createdAt":event["created_at"],"updatedAt":event["updated_at"]})
+            students=[{"id":r["id"],"name":r["title"],"details":r["details"],"createdAt":r["created_at"],"updatedAt":r["updated_at"],"profile":json.loads(r["profile_json"] or "{}"),"events":events_by_student.get(r["id"],[])} for r in student_rows]
             school_structure={"levels":[dict(x) for x in level_rows],"sections":[dict(x) for x in section_rows],"hiddenSubjects":[{"sectionId":x["section_id"],"subjectId":x["subject_id"]} for x in hidden_subject_rows]}
-            self.reply(200,{"subjects":subjects,"lessons":lessons,"records":records,"schoolStructure":school_structure,"readOnly":True});return
+            self.reply(200,{"subjects":subjects,"lessons":lessons,"records":records,"students":students,"schoolStructure":school_structure,"readOnly":True});return
         if path in ("/","/index.html"):
             if not has_admin():
                 self.send_data(200,html("إعداد المسؤول","""<p>أنشئ حساب المسؤول الأول. لا تُنشأ حسابات للطلاب.</p><form id=f><label>اسم المستخدم</label><input name=username required minlength=3 maxlength=40><label>كلمة المرور (12 حرفاً على الأقل)</label><input name=password type=password required minlength=12><label>تأكيد كلمة المرور</label><input name=confirm type=password required minlength=12><div class=error id=e></div><button>إنشاء المسؤول</button></form><small>تُحفظ البيانات على هذا الحاسوب فقط.</small><script>f.onsubmit=async e=>{e.preventDefault();let d=Object.fromEntries(new FormData(f));if(d.password!==d.confirm){document.querySelector('#e').textContent='كلمتا المرور غير متطابقتين';return}let r=await fetch('/api/auth/setup',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(d)}),j=await r.json();if(r.ok)location.reload();else document.querySelector('#e').textContent=j.error}</script>""")," text/html; charset=utf-8".strip());return
