@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f5f7fb">
+<meta name="description" content="المكتبة التعليمية العامة لمنصة Education">
+<title>Education | المكتبة التعليمية</title>
+<style>
+:root{font-family:Tahoma,"Segoe UI",Arial,sans-serif;color:#17233d;background:#f5f7fb;--navy:#14213d;--blue:#4569e8;--muted:#7b8498;--line:#e8ebf2;--surface:#fff;--soft:#f0f3ff}
+*{box-sizing:border-box}body{margin:0;min-height:100vh}button,input{font:inherit}a{color:inherit;text-decoration:none}
+header{background:#14213d;color:#fff;padding:18px max(22px,calc((100% - 1180px)/2));display:flex;align-items:center;justify-content:space-between;gap:16px}
+.brand{display:flex;align-items:center;gap:12px}.mark{width:43px;height:43px;border-radius:13px;background:linear-gradient(145deg,#7894ff,#4569e8);display:grid;place-items:center;font-size:22px;font-weight:800}.brand strong{font-size:19px}.brand small{display:block;color:#aab7d7;font-size:11px;margin-top:4px}
+.header-actions{display:flex;align-items:center;gap:10px}.admin-link{border:1px solid #52658c;color:#fff;padding:9px 13px;border-radius:9px;font-size:12px}
+main{max-width:1180px;margin:auto;padding:36px 22px 70px}.hero{padding:34px;border-radius:20px;background:linear-gradient(120deg,#eaf0ff,#fff 65%);border:1px solid #dfe6fb;margin-bottom:24px}.eyebrow{font-size:11px;color:#4569e8;font-weight:800}.hero h1{font-size:29px;margin:12px 0 9px}.hero p{font-size:13px;line-height:2;color:#68748b;margin:0;max-width:700px}
+.tools{display:flex;gap:10px;align-items:center;margin:20px 0 18px;flex-wrap:wrap}.search{flex:1;min-width:230px;position:relative}.search input{width:100%;border:1px solid var(--line);background:#fff;border-radius:11px;padding:13px 42px 13px 13px;outline:none}.search:before{content:"⌕";position:absolute;right:14px;top:7px;font-size:23px;color:#8994aa}
+select{border:1px solid var(--line);background:#fff;border-radius:11px;padding:12px;min-width:170px;color:#39445b}
+.summary{font-size:11px;color:var(--muted);margin-right:auto}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:15px}.lesson{background:#fff;border:1px solid var(--line);border-radius:15px;padding:19px;display:flex;flex-direction:column;min-height:220px;box-shadow:0 8px 25px #17203308}.subject{font-size:10px;color:#4569e8;background:#eef1ff;padding:6px 9px;border-radius:20px;align-self:flex-start}.lesson h2{font-size:16px;margin:15px 0 8px;line-height:1.6}.lesson p{font-size:11px;color:#7b8498;line-height:1.9;margin:0 0 16px}.lesson button{margin-top:auto;border:0;background:#4569e8;color:#fff;border-radius:9px;padding:10px 13px;font-size:11px;font-weight:700}
+.empty,.error{background:#fff;border:1px solid var(--line);border-radius:14px;padding:45px 20px;text-align:center;color:var(--muted);line-height:2;grid-column:1/-1}.empty strong{display:block;color:#35405a;margin-bottom:6px}
+footer{text-align:center;color:#929bad;font-size:10px;padding:24px;border-top:1px solid var(--line)}
+.modal{position:fixed;inset:0;background:#101a31a8;display:none;align-items:center;justify-content:center;padding:18px;z-index:5}.modal.open{display:flex}.dialog{background:#fff;border-radius:16px;width:min(780px,100%);max-height:90vh;overflow:auto}.dialog-head{padding:18px 22px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:15px;align-items:center}.dialog-head h2{font-size:17px;margin:0}.close{border:0;background:#f0f2f7;border-radius:8px;width:34px;height:34px;font-size:20px}.dialog-body{padding:24px;line-height:2;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}.dialog-meta{font-size:10px;color:#8993a7;margin-bottom:12px}
+@media(max-width:850px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.hero h1{font-size:24px}}
+@media(max-width:560px){header{padding:14px 16px}.brand strong{font-size:16px}.admin-link{font-size:10px;padding:8px}.hero{padding:24px 19px}.hero h1{font-size:21px}main{padding:22px 14px 48px}.grid{grid-template-columns:1fr}.summary{width:100%;margin:4px 0}}
+</style>
+</head>
+<body>
+<header><a class="brand" href="/public"><span class="mark">E</span><span><strong>Education</strong><small>المكتبة التعليمية</small></span></a><div class="header-actions"><span style="font-size:11px;color:#c7d0e5">واجهة الزوار · قراءة فقط</span><a class="admin-link" href="/">دخول المسؤول</a></div></header>
+<main>
+<section class="hero"><div class="eyebrow">تعلم واكتشف</div><h1>مرحباً بك في Education</h1><p>تصفح الدروس والمواد التعليمية المنشورة. يتم تحديث هذه المكتبة تلقائياً عندما ينشر المسؤول محتوى جديداً من لوحة الإدارة.</p></section>
+<div class="tools"><div class="search"><input id="q" type="search" placeholder="ابحث عن درس أو مادة..." aria-label="بحث في الدروس"></div><select id="subject"><option value="">كل المواد</option></select><span class="summary" id="count">جارٍ تحميل الدروس…</span></div>
+<section class="grid" id="lessons" aria-live="polite"><div class="empty">جارٍ تحميل المحتوى المنشور…</div></section>
+</main>
+<footer>Education · محتوى تعليمي منشور من إدارة المنصة · لا تتيح هذه الواجهة تعديل البيانات</footer>
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="detailTitle"><article class="dialog"><div class="dialog-head"><h2 id="detailTitle"></h2><button class="close" id="close" aria-label="إغلاق">×</button></div><div class="dialog-body" id="detailBody"></div></article></div>
+<script>
+const $=s=>document.querySelector(s);let catalog={subjects:[],lessons:[]},query="",subjectId="";
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function render(){const list=catalog.lessons.filter(x=>(!subjectId||x.subjectId===subjectId)&&((x.title+" "+x.summary+" "+x.subjectName+" "+x.body).toLowerCase().includes(query)));$("#count").textContent=list.length+" درس منشور";$("#lessons").innerHTML=list.length?list.map(x=>'<article class="lesson"><span class="subject">'+esc(x.subjectName)+'</span><h2>'+esc(x.title)+'</h2><p>'+esc(x.summary||"درس تعليمي منشور ضمن "+x.subjectName)+'</p><button type="button" data-open="'+esc(x.id)+'">قراءة الدرس</button></article>').join(""):'<div class="empty"><strong>لا توجد دروس منشورة مطابقة</strong>سيظهر هنا كل درس ينشره المسؤول من لوحة الإدارة.</div>';}
+async function load(){try{const r=await fetch("/api/public/catalog",{headers:{"Accept":"application/json"},cache:"no-store"});if(!r.ok)throw new Error("تعذر تحميل المحتوى ("+r.status+")");catalog=await r.json();$("#subject").innerHTML='<option value="">كل المواد</option>'+catalog.subjects.map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+'</option>').join("");render();}catch(e){$("#lessons").innerHTML='<div class="error">'+esc(e.message)+'<br>تأكد من تشغيل الخادم المحلي ثم أعد تحميل الصفحة.</div>';$("#count").textContent="غير متاح";}}
+$("#q").addEventListener("input",e=>{query=e.target.value.trim().toLowerCase();render();});$("#subject").addEventListener("change",e=>{subjectId=e.target.value;render();});
+$("#lessons").addEventListener("click",e=>{const b=e.target.closest("[data-open]");if(!b)return;const item=catalog.lessons.find(x=>x.id===b.dataset.open);if(!item)return;$("#detailTitle").textContent=item.title;$("#detailBody").textContent=item.body;$("#detailBody").insertAdjacentHTML("afterbegin",'<div class="dialog-meta">'+esc(item.subjectName)+' · '+esc(item.updatedAt?new Date(item.updatedAt).toLocaleDateString("ar"):"")+'</div>');$("#modal").classList.add("open");});
+function close(){ $("#modal").classList.remove("open");$("#detailBody").textContent="";}
+$("#close").onclick=close;$("#modal").addEventListener("click",e=>{if(e.target.id==="modal")close();});document.addEventListener("keydown",e=>{if(e.key==="Escape")close();});
+load();
+</script>
+</body>
+</html>
