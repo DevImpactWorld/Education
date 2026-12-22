@@ -213,6 +213,7 @@ class Handler(BaseHTTPRequestHandler):
                     sid=str(d.get("sectionId",""))
                     row=c.execute("SELECT * FROM school_sections WHERE id=?",(sid,)).fetchone()
                     if not row: raise ValueError("القسم غير موجود")
+                    if re.fullmatch(r"grade-[1-6]-[1-5]",sid): raise ValueError("الأقسام الافتراضية لا تُحذف نهائياً؛ عطّل القسم للاحتفاظ بإمكانية إعادته.")
                     used_lesson=c.execute("SELECT 1 FROM lessons WHERE grade_id=? AND section_id=? LIMIT 1",(row["level_id"],sid)).fetchone()
                     used_record=c.execute("SELECT 1 FROM records WHERE data_json LIKE ? LIMIT 1",("%"+sid+"%",)).fetchone()
                     if used_lesson or used_record: raise ValueError("هذا القسم مرتبط ببيانات محفوظة. عطّله بدلاً من حذفه حتى لا تفقد تصنيف السجلات.")
