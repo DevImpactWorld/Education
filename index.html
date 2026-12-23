@@ -151,7 +151,7 @@ const parts=rel.split("/").filter(Boolean);
 const base=(parts[parts.length-1]||"").toLowerCase();
 if(parts.some(part=>WINDOWS_PROTECTED_DIRS.has(part)))return true;
 if(WINDOWS_PROTECTED_FILES.has(base))return true;
-if(/^ntuser\\.(dat|ini|pol)(\\.|$)/i.test(base)||/^usrclass\\.dat(\\.|$)/i.test(base))return true;
+if(base.startsWith("ntuser.dat")||base.startsWith("ntuser.ini")||base.startsWith("ntuser.pol")||base.startsWith("usrclass.dat"))return true;
 const ext=base.includes(".")?base.split(".").pop():"";
 if(WINDOWS_PROTECTED_EXTENSIONS.has(ext))return true;
 return false;
