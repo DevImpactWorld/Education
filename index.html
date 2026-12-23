@@ -144,10 +144,12 @@ sf.onchange=st.onchange=draw;gf.onchange=()=>{updateClassOptions();draw();};cf.o
 }
 function computerFileCategory(file){
 const ext=(file.name.split(".").pop()||"").toLowerCase();
-if(["doc","docx","odt","rtf"].includes(ext))return"word";
+if(["doc","docx","docm","dot","dotx","odt","rtf"].includes(ext))return"word";
 if(["jpg","jpeg","png","gif","webp","bmp","svg","heic","tif","tiff"].includes(ext))return"images";
 if(ext==="pdf")return"pdf";
-if(["zip","rar","7z","tar","gz"].includes(ext))return"archives";
+if(ext==="zip")return"zip";
+if(ext==="rar")return"rar";
+if(["7z","tar","gz","bz2","xz"].includes(ext))return"archives";
 if(["xls","xlsx","ods","csv"].includes(ext))return"spreadsheets";
 if(["ppt","pptx","odp"].includes(ext))return"presentations";
 if(["mp4","mkv","mov","avi","webm","mpeg"].includes(ext))return"video";
@@ -155,12 +157,12 @@ if(["mp3","wav","ogg","m4a","flac"].includes(ext))return"audio";
 if(["txt","md","html","htm","json","xml"].includes(ext))return"text";
 return"other";
 }
-const computerCategoryLabels={all:"كل الملفات",word:"ملفات Word",images:"الصور",pdf:"PDF",archives:"ZIP وRAR والملفات المضغوطة",spreadsheets:"Excel والجداول",presentations:"PowerPoint والعروض",video:"الفيديوهات",audio:"الصوتيات",text:"الملفات النصية",other:"أنواع أخرى"};
+const computerCategoryLabels={all:"كل الملفات",word:"ملفات Word",images:"الصور",pdf:"PDF",zip:"ملفات ZIP",rar:"ملفات RAR",archives:"ملفات مضغوطة أخرى",spreadsheets:"Excel والجداول",presentations:"PowerPoint والعروض",video:"الفيديوهات",audio:"الصوتيات",text:"الملفات النصية",other:"أنواع أخرى"};
 function renderLibrary(assets){
 const list=assets.filter(a=>(a.name+" "+a.type).toLowerCase().includes(searchTerm));
 const found=computerFiles.map((file,index)=>({file,index,category:computerFileCategory(file)})).filter(x=>(computerCategory==="all"||x.category===computerCategory)&&((x.file.name+" "+(x.file.webkitRelativePath||"")).toLowerCase().includes(searchTerm)));
 const counts={};computerFiles.forEach(file=>{const k=computerFileCategory(file);counts[k]=(counts[k]||0)+1;});
-const categories=["all","word","images","pdf","archives","spreadsheets","presentations","video","audio","text","other"].filter(k=>k==="all"||counts[k]);
+const categories=["all","word","images","pdf","zip","rar","archives","spreadsheets","presentations","video","audio","text","other"].filter(k=>k==="all"||counts[k]);
 $("#content").innerHTML=`<div class="welcome"><div><h1>مكتبة الموارد وإدارة ملفات الحاسوب</h1><p>اختر مجلداً من حاسوبك لعرض ملفاته مصنفة حسب النوع، ثم أضف الملفات التي تحتاجها إلى المنصة.</p></div><div class="welcome-actions"><button class="btn primary" data-action="choose-computer-folder">▣ استعراض مجلدات الحاسوب</button><button class="btn" data-action="upload-assets">↑ رفع ملفات منفردة</button></div></div>
 <input id="computerFolderInput" type="file" webkitdirectory directory multiple hidden>
 <div class="notice">لأسباب تتعلق بحماية Windows، لا تستطيع المنصة فحص القرص كاملاً دون إذنك. اضغط «استعراض مجلدات الحاسوب» واختر المجلد المطلوب؛ ستظهر ملفاته ومجلداته الفرعية هنا. لا يُنسخ أي ملف إلى المنصة إلا عند الضغط على زر «إضافة للمنصة» بجانبه.</div>
@@ -180,7 +182,7 @@ async function handleClick(e){
 const b=e.target.closest("button");if(!b)return;
 if(b.dataset.nav){navTo(b.dataset.nav);return;}
 if(b.dataset.action==="add-subject"){subjectForm();return;}if(b.dataset.action==="add-lesson"){const s=await all("subjects");lessonForm({},s);return;}if(b.dataset.action==="upload-assets"){uploadModal();return;}
-if(b.dataset.action==="choose-computer-folder"){$("#computerFolderInput").click();return;}if(b.dataset.computerCategory){computerCategory=b.dataset.computerCategory;render();return;}if(b.dataset.addComputerFile!==undefined){const file=computerFiles[Number(b.dataset.addComputerFile)];if(!file)return;if(file.size>100*1024*1024){toast("الملف أكبر من الحد المسموح وهو 100MB");return;}const assets=await all("assets");if(assets.some(x=>x.name===file.name&&x.size===file.size&&x.lastModified===file.lastModified)){toast("هذا الملف موجود مسبقاً في المكتبة");return;}await put("assets",{id:uid(),name:file.name,type:file.type||"application/octet-stream",size:file.size,blob:file,sourcePath:file.webkitRelativePath||file.name,lastModified:file.lastModified,createdAt:dateNow()});toast("تمت إضافة الملف بصيغته الأصلية إلى المنصة");render();return;}
+if(b.dataset.action==="choose-computer-folder"){$("#computerFolderInput").click();return;}if(b.dataset.computerCategory){computerCategory=b.dataset.computerCategory;render();return;}if(b.dataset.addComputerFile!==undefined){const file=computerFiles[Number(b.dataset.addComputerFile)];if(!file)return;if(file.size>100*1024*1024){toast("الملف أكبر من الحد المسموح وهو 100MB");return;}try{const assets=await all("assets");if(assets.some(x=>x.name===file.name&&x.size===file.size&&x.lastModified===file.lastModified)){toast("هذا الملف موجود مسبقاً في المكتبة");return;}await put("assets",{id:uid(),name:file.name,type:file.type||"application/octet-stream",size:file.size,blob:file,sourcePath:file.webkitRelativePath||file.name,lastModified:file.lastModified,createdAt:dateNow()});toast("تمت إضافة الملف بصيغته الأصلية إلى المنصة");render();}catch(error){toast("تعذرت إضافة الملف إلى التخزين المحلي: "+(error.message||"تحقق من المساحة المتاحة"));}return;}
 if(b.dataset.toggleSubject){const visible=b.dataset.visible!=="1";await api("/api/school-structure",{method:"POST",body:JSON.stringify({action:"set_subject_visibility",sectionId:b.dataset.section,subjectId:b.dataset.toggleSubject,visible})});await loadSchoolStructure();toast(visible?"تم إظهار المادة في هذا القسم":"تم إخفاء المادة في هذا القسم فقط");render();return;}
 if(b.dataset.toggleSection){const active=b.dataset.active!=="1";await api("/api/school-structure",{method:"POST",body:JSON.stringify({action:"set_section_active",sectionId:b.dataset.toggleSection,active})});await loadSchoolStructure();toast(active?"تم تفعيل القسم":"تم تعطيل القسم مع الاحتفاظ ببياناته");render();return;}
 if(b.dataset.addSection){const label=prompt("اكتب اسم القسم الجديد، مثال: و");if(!label||!label.trim())return;await api("/api/school-structure",{method:"POST",body:JSON.stringify({action:"add_section",id:uid(),levelId:b.dataset.addSection,label:label.trim()})});await loadSchoolStructure();toast("تمت إضافة القسم");render();return;}
